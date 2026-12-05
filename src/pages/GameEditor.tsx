@@ -136,7 +136,7 @@ export default function GameEditor() {
             taskResults: null
           } : {})
         });
-        nav(`/g/${handle}`);
+        nav("/");
         return;
       }
 
