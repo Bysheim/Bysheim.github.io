@@ -11,8 +11,10 @@
 body {
   margin: 0;
   cursor: default;
+  user-select: none;
   background: #e8eee8 url('/christmas.jpg') center / cover fixed no-repeat;
 }
+input, textarea, [contenteditable="true"] { user-select: text; }
 input, textarea { cursor: default; }
 button, input, textarea, select { font: inherit; }
 button { transition: filter .16s ease, box-shadow .16s ease; }
