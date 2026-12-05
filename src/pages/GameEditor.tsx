@@ -22,6 +22,7 @@ export default function GameEditor() {
   const [loading, setLoading] = useState(Boolean(handle));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [choosingType, setChoosingType] = useState(false);
 
   useEffect(() => {
     if (user === undefined) return;
@@ -95,18 +96,18 @@ export default function GameEditor() {
       setError("Legg til tekst for alle spørsmåla.");
       return;
     }
-    if (cleanQuestions.some(question => !Number.isInteger(question.routes) || question.routes < 2 || question.routes > 99)) {
+    if (cleanQuestions.some(question => question.type !== "buzzer" && (!Number.isInteger(question.routes) || question.routes < 2 || question.routes > 99))) {
       setError("Talet på ruter må vere mellom 2 og 99.");
       return;
     }
-    if (cleanQuestions.some(question => question.answer.length !== question.routes
+    if (cleanQuestions.some(question => question.type !== "buzzer" && (question.answer.length !== question.routes
       || question.answer.some(answer => !Number.isInteger(answer) || answer < 1 || answer > question.routes)
-      || new Set(question.answer).size !== question.routes)) {
+      || new Set(question.answer).size !== question.routes))) {
       setError("Fasiten må bruke kvart tal frå 1 til n éin gong.");
       return;
     }
-    if (cleanQuestions.some(question => !Number.isInteger(question.durationSec)
-      || question.durationSec < 60 || question.durationSec > 3600 || question.durationSec % 60 !== 0)) {
+    if (cleanQuestions.some(question => question.type !== "buzzer" && (!Number.isInteger(question.durationSec)
+      || question.durationSec < 60 || question.durationSec > 3600 || question.durationSec % 60 !== 0))) {
       setError("Tidsgrensa må vere mellom 1 og 60 heile minutt.");
       return;
     }
@@ -187,8 +188,19 @@ export default function GameEditor() {
               <h2 style={{ margin: 0, fontSize: 20 }}>Spørsmål</h2>
               <p style={{ margin: "4px 0 0", color: "#67756d", fontSize: 14 }}>{questions.length} spørsmål</p>
             </div>
-            <button type="button" onClick={() => setQuestions(current => [...current, emptyQuestion()])} style={{ padding: "9px 12px", border: "1px solid #155b4c", borderRadius: 4, background: "transparent", color: "#155b4c", cursor: "pointer" }}>Legg til spørsmål</button>
+            <button type="button" onClick={() => setChoosingType(true)} style={{ padding: "9px 12px", border: "1px solid #155b4c", borderRadius: 4, background: "transparent", color: "#155b4c", cursor: "pointer" }}>Legg til spørsmål</button>
           </div>
+
+          {choosingType && <div role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setChoosingType(false); }} style={{ position: "fixed", inset: 0, zIndex: 5, display: "grid", placeItems: "center", padding: 16, background: "rgba(18,30,26,.48)" }}>
+            <section role="dialog" aria-modal="true" aria-labelledby="question-type-title" style={{ width: "min(100%, 400px)", padding: 24, borderRadius: 6, background: "white" }}>
+              <h2 id="question-type-title" style={{ margin: "0 0 16px" }}>Vel spørsmålstype</h2>
+              <div style={{ display: "grid", gap: 10 }}>
+                <button type="button" style={primary} onClick={() => { setQuestions(current => [...current, emptyQuestion()]); setChoosingType(false); }}>Talrekkjefølgje</button>
+                <button type="button" style={{ ...primary, background: "#a8342c" }} onClick={() => { setQuestions(current => [...current, { ...emptyQuestion(), type: "buzzer" }]); setChoosingType(false); }}>Trykknapp</button>
+                <button type="button" onClick={() => setChoosingType(false)} style={{ padding: 10, border: "1px solid #aeb9b0", background: "white", borderRadius: 4, cursor: "pointer" }}>Avbryt</button>
+              </div>
+            </section>
+          </div>}
 
           {questions.map((question, index) => (
             <section key={index} style={{ marginTop: 16, padding: "18px 0 22px", borderBottom: "1px solid #cbd2ca" }}>
@@ -196,8 +208,10 @@ export default function GameEditor() {
                 <h3 style={{ margin: 0, fontSize: 17 }}>Spørsmål {index + 1}</h3>
                 {questions.length > 1 && <button type="button" onClick={() => setQuestions(current => current.filter((_, currentIndex) => currentIndex !== index))} aria-label={`Fjern spørsmål ${index + 1}`} style={{ border: 0, background: "transparent", color: "#a8342c", cursor: "pointer" }}>Fjern</button>}
               </div>
+              <p style={{ margin: "6px 0 0", color: "#67756d", fontSize: 13 }}>{question.type === "buzzer" ? "Trykknapp" : "Talrekkjefølgje"}</p>
               <label htmlFor={`question-${index}`} style={fieldLabel}>Spørsmålstekst</label>
               <textarea id={`question-${index}`} style={{ ...input, minHeight: 92, resize: "vertical" }} value={question.text} onChange={event => updateQuestion(index, { text: event.target.value })} maxLength={500} />
+              {question.type !== "buzzer" && <>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 16 }}>
                 <label style={fieldLabel}>Talet på ruter
                   <input
@@ -234,6 +248,7 @@ export default function GameEditor() {
                   onChange={answer => updateQuestion(index, { answer })}
                 />
               </fieldset>
+              </>}
             </section>
           ))}
 

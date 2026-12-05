@@ -73,6 +73,9 @@ section[role="dialog"] h1, section[role="dialog"] h2 { overflow-wrap: anywhere; 
 .player-header { text-align: center; }
 .player-game-title { margin: 0; font-size: 42px; line-height: 1.15; overflow-wrap: anywhere; }
 .task-panel { font-family: "DM Sans", sans-serif !important; }
+.buzzer-button { display: block; width: min(100%, 220px); aspect-ratio: 1; margin: 24px auto; border: 8px solid #8a202c; border-radius: 50%; background: #d6313e; box-shadow: inset 0 8px 0 rgba(255,255,255,.2), 0 7px 0 #711a25; color: white; font-size: 24px; font-weight: 700; cursor: pointer; }
+.buzzer-button:disabled { cursor: default; }
+.buzzer-player-name { margin: 24px 0; color: #155b4c; font-size: 32px; font-weight: 700; line-height: 1.15; text-align: center; text-transform: uppercase; overflow-wrap: anywhere; }
 button[data-order-value] {
   border-color: #a92f38 !important;
   color: #8d2932 !important;

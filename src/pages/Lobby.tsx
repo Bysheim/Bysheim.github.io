@@ -111,10 +111,6 @@ export default function Lobby() {
   return (
     <main className="player-page" style={pageStyle}>
       <div style={contentStyle}>
-        <header className="player-header festive-panel" style={{ marginBottom: 20 }}>
-          <p className="festive-eyebrow">Høveleg Gissing</p>
-          <h1 className="player-game-title">{meta.title || `Spel «${handle}»`}</h1>
-        </header>
         {selectedQuestion && selectedQuestionNo ? (
           <TaskPlay
             key={selectedQuestionNo}
@@ -129,27 +125,33 @@ export default function Lobby() {
           />
         ) : (
           <section className="festive-panel" style={cardStyle}>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "start", gap: "8px 16px", marginBottom: 18 }}>
+              <h1 style={{ flex: "1 1 140px", minWidth: 0, margin: 0, fontSize: 28, lineHeight: 1.15, overflowWrap: "anywhere" }}>{me}</h1>
+              <p style={{ margin: "0 0 0 auto", color: "#155b4c", fontWeight: 700, textAlign: "right" }}>
+                {totalStanding ? `${totalStanding.place}. plass` : "– plass"}<br />
+                {totalPoints} poeng totalt
+              </p>
+            </div>
             {meta.phase === "lobby" && <p style={{ marginTop: 0, color: "#637068" }}>Ventar på at verten startar spelet. Du kan opne oppgåvene, men ikkje sende inn svar enno.</p>}
             {meta.phase === "active" && meta.activeQuestionNo && meta.activeQuestionStatus === "active" && <p style={{ marginTop: 0, color: "#155b4c", fontWeight: 600 }}>Oppgåve {meta.activeQuestionNo} er aktiv no.</p>}
             {meta.phase === "active" && meta.activeQuestionNo && meta.activeQuestionStatus === "paused" && <p style={{ marginTop: 0, color: "#8a6413", fontWeight: 600 }}>Oppgåve {meta.activeQuestionNo} er pausa.</p>}
-            <p style={{ margin: "0 0 12px", color: "#155b4c", fontWeight: 700 }}>
-              Totale poeng: {totalPoints} · Plassering: {totalStanding ? `${totalStanding.place}.` : "–"}
-            </p>
             <div style={{ display: "grid", gap: 0 }}>
               {questions.map((question, index) => {
                 const questionNo = index + 1;
-                const completed = Boolean(results[String(questionNo)]?.[myKey]);
+                const completed = question.type === "buzzer" ? Boolean(meta.completedQuestions?.[String(questionNo)]) : Boolean(results[String(questionNo)]?.[myKey]);
                 const taskFinished = Boolean(meta.completedQuestions?.[String(questionNo)]);
                 const active = meta.phase === "active" && meta.activeQuestionNo === questionNo && meta.activeQuestionStatus === "active";
                 const standing = completed ? rankTaskResults(results[String(questionNo)] || {}).find(entry => entry.key === myKey) : undefined;
+                const press = meta.buzzes?.[String(questionNo)];
+                const winner = press?.points !== undefined ? press.name : undefined;
                 return (
                   <button key={questionNo} type="button" onClick={() => setSelectedQuestionNo(questionNo)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, width: "100%", padding: "16px 0", border: 0, borderTop: "1px solid #d6dbd5", background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" }}>
                     <span style={{ minWidth: 0 }}>
                       <strong style={{ display: "block" }}>Oppgåve {questionNo}</strong>
                       <span style={{ display: "block", marginTop: 4, color: "#637068", overflowWrap: "anywhere" }}>{question.text}</span>
                     </span>
-                    <span style={{ flex: "0 0 auto", color: completed ? "#237044" : active ? "#155b4c" : "#68736c", fontSize: 13, fontWeight: 700 }}>
-                      {completed ? `${standing?.place}. plass · ${standing?.points} poeng` : taskFinished ? "0 poeng" : active ? "Aktiv" : "Ikkje aktiv"}
+                    <span style={{ flex: "0 1 auto", minWidth: 0, textAlign: "right", overflowWrap: "anywhere", color: completed ? "#237044" : active ? "#155b4c" : "#68736c", fontSize: 13, fontWeight: 700 }}>
+                      {question.type === "buzzer" && (active || taskFinished) ? `${active ? "Aktiv · " : winner ? `${winner} · ` : ""}${results[String(questionNo)]?.[myKey]?.points ?? 0} poeng` : completed ? `${standing?.place}. plass · ${standing?.points} poeng` : taskFinished ? "0 poeng" : active ? "Aktiv" : "Ikkje aktiv"}
                     </span>
                   </button>
                 );

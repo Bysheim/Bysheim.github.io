@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { db, get, ref } from "../firebase";
+import { useEffect, useRef, useState } from "react";
+import { db, get, ref, serverTimestamp } from "../firebase";
 import type { GameMeta, GameQuestion, TaskResult } from "../firebase";
 import { runTransaction } from "firebase/database";
 import Timer from "../components/Timer";
@@ -41,10 +41,37 @@ export default function TaskPlay({ gameId, meta, questionNo, playerKey, playerUi
     && meta.activeQuestionNo === questionNo
     && meta.activeQuestionStatus === "paused";
   const expired = isActive && now !== null && meta.endsAt !== undefined && now >= meta.endsAt;
-  const unavailable = !isActive || expired || Boolean(result) || saving;
+  const unavailable = !isActive || expired || (question?.type !== "buzzer" && Boolean(result)) || saving;
+  const press = meta.buzzes?.[String(questionNo)];
+  const attemptRef = useRef(meta.activeQuestionAttempt);
+  attemptRef.current = meta.activeQuestionAttempt;
+
+  useEffect(() => { setMessage(""); }, [press?.key, press?.completedAt, meta.activeQuestionAttempt]);
+
+  async function pressBuzzer() {
+    if (!question || question.type !== "buzzer" || unavailable || press) return;
+    const attempt = meta.activeQuestionAttempt;
+    setSaving(true);
+    setMessage("");
+    try {
+      const transaction = await runTransaction(ref(db, `games/${gameId}/buzzes/${questionNo}`), current => current ? undefined : ({
+        uid: playerUid,
+        key: playerKey,
+        name: playerName,
+        completedAt: serverTimestamp(),
+        ...(attempt ? { attempt } : {})
+      }), { applyLocally: false });
+      if (!transaction.committed && attemptRef.current === attempt) setMessage("Ein annan spelar trykte først.");
+    } catch (reason) {
+      if (attemptRef.current === attempt) setMessage(nynorskError(reason, "Klarte ikkje å registrere trykket. Prøv igjen."));
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function submitAnswer() {
     if (!question || unavailable) return;
+    const attempt = meta.activeQuestionAttempt;
     if (now === null) {
       setMessage("Vent litt medan serverklokka blir lasta.");
       return;
@@ -61,8 +88,8 @@ export default function TaskPlay({ gameId, meta, questionNo, playerKey, playerUi
       const latest = gameSnapshot.val() as GameMeta | null;
       const serverNow = now;
       if (!latest || latest.phase !== "active" || latest.activeQuestionNo !== questionNo
-        || latest.activeQuestionStatus !== "active" || !latest.endsAt || serverNow >= latest.endsAt) {
-        setMessage("Oppgåva er ikkje aktiv lenger.");
+        || latest.activeQuestionStatus !== "active" || latest.activeQuestionAttempt !== attempt || !latest.endsAt || serverNow >= latest.endsAt) {
+        if (attemptRef.current === attempt) setMessage("Oppgåva er ikkje aktiv lenger.");
         return;
       }
 
@@ -70,8 +97,10 @@ export default function TaskPlay({ gameId, meta, questionNo, playerKey, playerUi
       const transaction = await runTransaction(resultRef, current => current ? undefined : ({
         uid: playerUid,
         name: playerName,
-        completedAt: serverNow
+        completedAt: serverNow,
+        ...(attempt ? { attempt } : {})
       }));
+      if (attemptRef.current !== attempt) return;
       if (!transaction.committed) {
         setMessage("Du har alt svart rett på denne oppgåva.");
         return;
@@ -82,7 +111,7 @@ export default function TaskPlay({ gameId, meta, questionNo, playerKey, playerUi
       }).find(entry => entry.key === playerKey);
       setMessage(ranked ? `Rett svar! Du kom på ${ranked.place}. plass og fekk ${ranked.points} poeng.` : "Rett svar!");
     } catch (reason) {
-      setMessage(nynorskError(reason, "Klarte ikkje å sende svaret. Prøv igjen."));
+      if (attemptRef.current === attempt) setMessage(nynorskError(reason, "Klarte ikkje å sende svaret. Prøv igjen."));
     } finally {
       setSaving(false);
     }
@@ -97,11 +126,15 @@ export default function TaskPlay({ gameId, meta, questionNo, playerKey, playerUi
       <button type="button" onClick={onBack} style={{ border: 0, padding: 0, background: "transparent", color: "#155b4c", cursor: "pointer" }}>Alle oppgåver</button>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 16 }}>
         <p style={{ margin: 0, color: "#66736b" }}>Oppgåve {questionNo}</p>
-        {isActive && <Timer endsAt={meta.endsAt} size="small" />}
+        {isActive && question.type !== "buzzer" && <Timer endsAt={meta.endsAt} size="small" />}
       </div>
       <h1 style={{ fontSize: 24 }}>{question.text}</h1>
 
-      {result ? <p role="status" style={{ padding: 14, background: "#e4f2e9", color: "#205b38" }}>{playerStanding ? `Du kom på ${playerStanding.place}. plass og fekk ${playerStanding.points} poeng.` : "Du har svart rett."}</p> : (
+      {question.type === "buzzer" ? <>
+        {press ? <p role="status" className="buzzer-player-name">{press.points !== undefined && <span style={{ textTransform: "none" }}>Klart av </span>}{press.name}</p> : !isActive && <p role="status">Oppgåva er ikkje aktiv.</p>}
+        {isActive && press?.points === undefined && <button type="button" className="buzzer-button" disabled={unavailable || Boolean(press)} onClick={pressBuzzer}>{saving ? "Registrerer…" : "Trykk!"}</button>}
+        {message && <p role="status">{message}</p>}
+      </> : result ? <p role="status" style={{ padding: 14, background: "#e4f2e9", color: "#205b38" }}>{playerStanding ? `Du kom på ${playerStanding.place}. plass og fekk ${playerStanding.points} poeng.` : "Du har svart rett."}</p> : (
         <>
           {!isActive && <p style={{ padding: 12, background: "#f1f3ef", color: "#59665e" }}>Du kan sjå oppgåva, men du kan berre svare medan verten har starta henne.</p>}
           {isPaused && <p style={{ padding: 12, background: "#fff1dc", color: "#694811" }}>Oppgåva er pausa. Vent på at verten held fram.</p>}

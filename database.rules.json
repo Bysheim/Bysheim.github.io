@@ -45,11 +45,17 @@
             ".write": "auth != null && auth.uid == $uid && newData.child('key').isString() && root.child('games').child($game).child('players').child(newData.child('key').val()).child('uid').val() == auth.uid && (!data.exists() || data.val() == newData.val())"
           }
         },
+        "buzzes": {
+          "$questionNo": {
+            ".write": "auth != null && !data.exists() && !newData.child('points').exists() && newData.child('attempt').val() == root.child('games').child($game).child('activeQuestionAttempt').val() && newData.child('uid').val() == auth.uid && root.child('games').child($game).child('playerUids').child(auth.uid).child('key').val() == newData.child('key').val() && root.child('games').child($game).child('players').child(newData.child('key').val()).child('uid').val() == auth.uid && root.child('games').child($game).child('players').child(newData.child('key').val()).child('name').val() == newData.child('name').val() && root.child('games').child($game).child('phase').val() == 'active' && root.child('games').child($game).child('activeQuestionKey').val() == $questionNo && root.child('games').child($game).child('activeQuestionType').val() == 'buzzer' && root.child('games').child($game).child('activeQuestionStatus').val() == 'active'",
+            ".validate": "newData.hasChildren(['uid', 'key', 'name', 'completedAt']) && newData.child('uid').isString() && newData.child('key').isString() && newData.child('name').isString() && (data.exists() ? newData.child('completedAt').val() == data.child('completedAt').val() : newData.child('completedAt').val() == now) && (!newData.child('points').exists() || newData.child('points').isNumber())"
+          }
+        },
         "taskResults": {
           "$questionNo": {
             "$player": {
               ".read": true,
-              ".write": "auth != null && !data.exists() && auth.uid == newData.child('uid').val() && root.child('games').child($game).child('playerUids').child(auth.uid).child('key').val() == $player && root.child('games').child($game).child('phase').val() == 'active' && root.child('games').child($game).child('activeQuestionKey').val() == $questionNo && root.child('games').child($game).child('activeQuestionStatus').val() == 'active' && root.child('games').child($game).child('endsAt').val() > now",
+              ".write": "auth != null && !data.exists() && newData.child('attempt').val() == root.child('games').child($game).child('activeQuestionAttempt').val() && auth.uid == newData.child('uid').val() && root.child('games').child($game).child('playerUids').child(auth.uid).child('key').val() == $player && root.child('games').child($game).child('phase').val() == 'active' && root.child('games').child($game).child('activeQuestionKey').val() == $questionNo && root.child('games').child($game).child('activeQuestionStatus').val() == 'active' && root.child('games').child($game).child('endsAt').val() > now",
               ".validate": "newData.hasChildren(['uid', 'name', 'completedAt']) && newData.child('uid').isString() && newData.child('name').isString() && newData.child('completedAt').isNumber()"
             }
           }

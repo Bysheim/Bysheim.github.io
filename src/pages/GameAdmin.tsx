@@ -5,7 +5,7 @@ import type { DataSnapshot, GameMeta, PlayerEntry, TaskResult } from "../firebas
 import { useAuth, qrUrl, nynorskError, useServerNow } from "../util";
 import Timer from "../components/Timer";
 import InactiveGame from "./InactiveGame";
-import { pointsByPlayer, rankTaskResults } from "../scoring";
+import { buzzerDecisionUpdates, pointsByPlayer, questionResetUpdates, rankTaskResults } from "../scoring";
 import LoadingScreen from "../components/LoadingScreen";
 import { QrCode } from "lucide-react";
 
@@ -85,19 +85,23 @@ export default function GameAdmin() {
 
   async function startTask(questionNo: number) {
     if (!gameId || !meta) return;
-    if (now === null) {
-      setActionError("Vent litt medan serverklokka blir lasta.");
+    if (meta.activeQuestionType === "buzzer" && meta.activeQuestionStatus === "active" && meta.activeQuestionNo !== questionNo) {
+      setActionError("Godkjenn trykkoppgåva før du startar ei anna oppgåve.");
       return;
     }
     const question = meta.questions?.[questionNo - 1];
+    if (question?.type !== "buzzer" && now === null) {
+      setActionError("Vent litt medan serverklokka blir lasta.");
+      return;
+    }
     if (!question) {
       setActionError("Fann ikkje oppgåva.");
       return;
     }
     const answer = question.answer;
-    if (!Array.isArray(answer) || answer.length !== question.routes
+    if (question.type !== "buzzer" && (!Array.isArray(answer) || answer.length !== question.routes
       || answer.some(value => !Number.isInteger(value) || value < 1 || value > question.routes)
-      || new Set(answer).size !== question.routes) {
+      || new Set(answer).size !== question.routes)) {
       setActionError("Oppgåva manglar ein gyldig fasit.");
       return;
     }
@@ -106,25 +110,30 @@ export default function GameAdmin() {
     setBusy(true);
     let failedStep = "lagre oppgåvetilstanden";
     try {
+      const attempt = push(ref(db, `games/${gameId}/questionAttempts`)).key;
+      if (!attempt) throw new Error("Klarte ikkje å lage ein ny oppgåverunde.");
       const previousNo = meta.activeQuestionNo;
       const completedQuestions = { ...(meta.completedQuestions || {}) };
       delete completedQuestions[String(questionNo)];
       if (previousNo && previousNo !== questionNo
         && (meta.activeQuestionStatus === "paused"
-          || (meta.activeQuestionStatus === "active" && meta.endsAt !== undefined && now < meta.endsAt))) {
+          || (meta.activeQuestionStatus === "active" && (meta.activeQuestionType === "buzzer" || (meta.endsAt !== undefined && now !== null && now < meta.endsAt))))) {
         completedQuestions[String(previousNo)] = true;
       }
       const updates: Record<string, unknown> = {
         phase: "active",
         activeQuestionNo: questionNo,
         activeQuestionKey: String(questionNo),
+        activeQuestionAttempt: attempt,
         activeQuestionStatus: "active",
+        activeQuestionType: question.type === "buzzer" ? "buzzer" : "order",
         pausedRemainingMs: null,
-        endsAt: now + question.durationSec * 1000,
+        endsAt: question.type === "buzzer" ? null : now! + question.durationSec * 1000,
         n: question.routes,
         durationSec: question.durationSec,
-        answer,
-        completedQuestions
+        answer: question.type === "buzzer" ? null : answer,
+        completedQuestions,
+        ...questionResetUpdates(questionNo, question.type)
       };
       await update(ref(db, `games/${gameId}`), updates);
       setSelectedQuestionNo(questionNo);
@@ -187,6 +196,17 @@ export default function GameAdmin() {
     }, `Klarte ikkje å kaste ut ${player.name}.`);
   }
 
+  async function judgeBuzz(questionNo: number, decision: "approve" | "reject" | "continue") {
+    if (!gameId || !meta || meta.activeQuestionNo !== questionNo || meta.activeQuestionStatus !== "active") return;
+    const press = meta.buzzes?.[String(questionNo)];
+    if (!press || press.points !== undefined) return;
+    await runHostAction(async () => {
+      await update(ref(db, `games/${gameId}`), buzzerDecisionUpdates(
+        questionNo, press, meta.taskResults?.[String(questionNo)]?.[press.key], meta.completedQuestions || {}, decision
+      ));
+    }, "Klarte ikkje å registrere avgjerda.");
+  }
+
   if (user === undefined || gameId === null) return <LoadingScreen />;
   if (gameId === "") return <InactiveGame />;
   if (!user) return <Navigate to="/" replace />;
@@ -206,7 +226,7 @@ export default function GameAdmin() {
   const correctAnswers = selectedQuestionNo ? rankTaskResults(taskResults[String(selectedQuestionNo)] || {}) : [];
   const taskTimeLeft = meta?.endsAt && now !== null ? Math.max(0, meta.endsAt - now) : 0;
   const taskRemainingMs = pausedQuestion ? meta?.pausedRemainingMs || 0 : taskTimeLeft;
-  const taskTimePercent = selectedQuestion && (activeQuestion || pausedQuestion)
+  const taskTimePercent = selectedQuestion && selectedQuestion.type !== "buzzer" && (activeQuestion || pausedQuestion)
     ? Math.max(0, Math.min(100, taskRemainingMs / (selectedQuestion.durationSec * 1000) * 100))
     : 0;
   const joinLink = `${location.origin}/g/${handle}/join`;
@@ -281,7 +301,22 @@ export default function GameAdmin() {
           </div>
           <h1 id="task-dialog-title" style={{ margin: "18px 0 24px", fontSize: 32, lineHeight: 1.2 }}>{selectedQuestion.text}</h1>
 
-          {activeQuestion || pausedQuestion ? <>
+          {selectedQuestion.type === "buzzer" ? <>
+            {activeQuestion ? <>
+              {meta.buzzes?.[String(selectedQuestionNo)] ? <>
+                <p role="status" className="buzzer-player-name">{meta.buzzes[String(selectedQuestionNo)].name}</p>
+                <div style={{ display: "flex", justifyContent: "center", gap: 8, flexWrap: "wrap" }}>
+                  <button type="button" style={button} onClick={() => judgeBuzz(selectedQuestionNo, "approve")} disabled={busy}>Godkjenn</button>
+                  <button type="button" style={danger} onClick={() => judgeBuzz(selectedQuestionNo, "reject")} disabled={busy}>Underkjenn</button>
+                  <button type="button" style={secondary} onClick={() => judgeBuzz(selectedQuestionNo, "continue")} disabled={busy}>Fortsett</button>
+                </div>
+              </> : <>
+                <p role="status">Ventar på første trykk.</p>
+                <button type="button" style={danger} onClick={() => stopTask(selectedQuestionNo)} disabled={busy}>Avslutt oppgåva</button>
+              </>}
+            </> : <button type="button" style={button} onClick={() => startTask(selectedQuestionNo)} disabled={busy}>Start oppgåva</button>}
+            {meta.buzzes?.[String(selectedQuestionNo)]?.points !== undefined && <p role="status" className="buzzer-player-name"><span style={{ textTransform: "none" }}>Klart av </span>{meta.buzzes[String(selectedQuestionNo)].name}</p>}
+          </> : activeQuestion || pausedQuestion ? <>
             <p style={{ margin: "0 0 8px", color: activeQuestion ? "#155b4c" : "#8a6413", fontWeight: 700 }}>{activeQuestion ? "Oppgåva er aktiv" : "Oppgåva er pausa"}</p>
             <div style={{ display: "flex", justifyContent: "center", padding: "14px 0 18px" }}>
               {pausedQuestion
@@ -310,13 +345,14 @@ export default function GameAdmin() {
           </button>}
 
           {actionError && <p role="alert" style={{ color: "#a8342c" }}>{actionError}</p>}
-          <h2 style={{ margin: "28px 0 8px", fontSize: 19 }}>Har svart rett ({correctAnswers.length})</h2>
-          {correctAnswers.map(({ key, result, place, points }) => (
-            <div key={key} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "11px 0", borderTop: "1px solid #e1e5e0" }}>
-              <span>{place}. {result.name}</span><strong>{points} poeng</strong>
+          {selectedQuestion.type !== "buzzer" && <><h2 style={{ margin: "28px 0 8px", fontSize: 19 }}>Har svart rett ({correctAnswers.length})</h2>
+          {correctAnswers.map(({ key, result, place }) => (
+            <div key={key} style={{ padding: "11px 0", borderTop: "1px solid #e1e5e0" }}>
+              <span>{place}. {result.name}</span>
             </div>
           ))}
           {correctAnswers.length === 0 && <p style={{ color: "#637068" }}>Ingen har svart rett enno.</p>}
+          </>}
         </section>
       </div>}
 
@@ -339,12 +375,15 @@ export default function GameAdmin() {
               const questionNo = index + 1;
               const isActive = meta.activeQuestionNo === questionNo && meta.activeQuestionStatus === "active";
                 const isPaused = meta.activeQuestionNo === questionNo && meta.activeQuestionStatus === "paused";
-              const isComplete = Boolean(meta.completedQuestions?.[String(questionNo)]);
+              const isFinished = Boolean(meta.completedQuestions?.[String(questionNo)]);
+              const isComplete = isFinished && (question.type === "buzzer"
+                ? meta.buzzes?.[String(questionNo)]?.points !== undefined
+                : Object.keys(meta.taskResults?.[String(questionNo)] || {}).length > 0);
                 const timedOut = isActive && now !== null && Boolean(meta.endsAt && now >= meta.endsAt);
               return (
                 <button key={questionNo} type="button" onClick={() => setSelectedQuestionNo(questionNo)} style={{ display: "flex", width: "100%", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "14px 0", border: 0, borderTop: "1px solid #e1e5e0", background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" }}>
                   <span><strong style={{ display: "block" }}>Oppgåve {questionNo}</strong><span style={{ color: "#637068" }}>{question.text}</span></span>
-                    <strong style={{ flex: "0 0 auto", color: isActive ? timedOut ? "#a8342c" : "#155b4c" : isPaused ? "#8a6413" : isComplete ? "#237044" : "#637068", fontSize: 13 }}>{isActive ? timedOut ? "Tida er ute" : "Aktiv" : isPaused ? "Pausa" : isComplete ? "Fullført" : "Ikkje starta"}</strong>
+                    <strong style={{ flex: "0 0 auto", color: isActive ? timedOut ? "#a8342c" : "#155b4c" : isPaused ? "#8a6413" : isComplete ? "#237044" : "#637068", fontSize: 13 }}>{isActive ? timedOut ? "Tida er ute" : "Aktiv" : isPaused ? "Pausa" : isComplete ? "Fullført" : isFinished ? "Avslutta" : "Ikkje starta"}</strong>
                 </button>
               );
             })}

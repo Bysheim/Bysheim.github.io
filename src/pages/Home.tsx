@@ -135,12 +135,15 @@ export default function Home() {
         questionNo: 0,
         activeQuestionNo: null,
         activeQuestionKey: null,
+        activeQuestionAttempt: null,
         activeQuestionStatus: null,
+        activeQuestionType: null,
         pausedRemainingMs: null,
         endsAt: null,
         answer: null,
         completedQuestions: null,
         taskResults: null,
+        buzzes: null,
         finishes: null,
         finishOrder: null
       });

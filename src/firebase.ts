@@ -39,6 +39,7 @@ export type { User, DataSnapshot };
 export type Phase = "lobby" | "active" | "ended";
 export type TaskStatus = "active" | "paused" | "stopped";
 export interface GameQuestion {
+  type?: "order" | "buzzer";
   text: string;
   routes: number;
   durationSec: number;
@@ -58,9 +59,13 @@ export interface GameMeta {
   questionNo: number;
   activeQuestionNo?: number;
   activeQuestionKey?: string;
+  activeQuestionAttempt?: string;
   activeQuestionStatus?: TaskStatus;
+  activeQuestionType?: "order" | "buzzer";
   pausedRemainingMs?: number;
   completedQuestions?: Record<string, boolean>;
+  buzzes?: Record<string, BuzzerPress>;
+  taskResults?: Record<string, Record<string, TaskResult>>;
   endsAt?: number;        // servertid i ms
   answer?: number[];      // HVIS: lesbar for alle
 }
@@ -68,6 +73,16 @@ export interface TaskResult {
   uid: string;
   name: string;
   completedAt: number;
+  points?: number;
+  attempt?: string;
+}
+export interface BuzzerPress {
+  uid: string;
+  key: string;
+  name: string;
+  completedAt: number;
+  points?: number;
+  attempt?: string;
 }
 export interface GameHistoryEntry {
   title: string;

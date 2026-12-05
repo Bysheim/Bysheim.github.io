@@ -1,9 +1,30 @@
-import type { TaskResult } from "./firebase";
+import type { BuzzerPress, TaskResult } from "./firebase";
+
+export function questionResetUpdates(questionNo: number, type?: "order" | "buzzer"): Record<string, null> {
+  return type === "buzzer"
+    ? { [`taskResults/${questionNo}`]: null, [`buzzes/${questionNo}`]: null }
+    : { [`taskResults/${questionNo}`]: null };
+}
+
+export function buzzerDecisionUpdates(questionNo: number, press: BuzzerPress, previous: TaskResult | undefined, completedQuestions: Record<string, boolean>, decision: "approve" | "reject" | "continue"): Record<string, unknown> {
+  if (decision === "continue") return { [`buzzes/${questionNo}`]: null };
+
+  const points = (previous?.points ?? 0) + (decision === "approve" ? 1 : -1);
+  const updates: Record<string, unknown> = {
+    [`taskResults/${questionNo}/${press.key}`]: { uid: press.uid, name: press.name, completedAt: press.completedAt, points },
+    [`buzzes/${questionNo}`]: decision === "approve" ? { ...press, points } : null
+  };
+  if (decision === "approve") {
+    updates.activeQuestionStatus = "stopped";
+    updates.completedQuestions = { ...completedQuestions, [String(questionNo)]: true };
+  }
+  return updates;
+}
 
 export function rankTaskResults(results: Record<string, TaskResult>) {
   return Object.entries(results)
     .sort(([keyA, resultA], [keyB, resultB]) => resultA.completedAt - resultB.completedAt || keyA.localeCompare(keyB))
-    .map(([key, result], index) => ({ key, result, place: index + 1, points: pointsForPlace(index + 1) }));
+    .map(([key, result], index) => ({ key, result, place: index + 1, points: result.points ?? pointsForPlace(index + 1) }));
 }
 
 export function pointsForPlace(place: number) {
