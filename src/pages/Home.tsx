@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  db, ref, onValue, remove
+  db, ref, get, set, update, push, onValue, remove
 } from "../firebase";
 import type { User } from "../firebase";
-import type { GameHistoryEntry } from "../firebase";
-import { nynorskError, useAuth } from "../util";
+import type { GameHistoryEntry, GameMeta, PlayerEntry, TaskResult } from "../firebase";
+import { nynorskError, randomHandle, useAuth } from "../util";
 import { registerWithUsername, signInWithUsername } from "../accounts";
 import SettingsPanel from "../components/SettingsPanel";
 import HistoryPanel from "../components/HistoryPanel";
 import LoadingScreen from "../components/LoadingScreen";
+import { pointsByPlayer } from "../scoring";
 
 interface OwnedGame {
   handle: string;
@@ -34,6 +35,7 @@ export default function Home() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<Record<string, GameHistoryEntry>>({});
   const [deleteError, setDeleteError] = useState("");
+  const [endingGame, setEndingGame] = useState(false);
 
   useEffect(() => {
     setSettingsOpen(false);
@@ -92,7 +94,68 @@ export default function Home() {
     }
   }
 
-  if (user === undefined || (user && gamesOwnerId !== user.uid)) return <LoadingScreen />;
+  async function endGame(id: string) {
+    if (!user || endingGame) return;
+    setDeleteError("");
+    setEndingGame(true);
+    try {
+      const gameSnapshot = await get(ref(db, `games/${id}`));
+      const game = gameSnapshot.val() as GameMeta | null;
+      if (!game || game.ownerId !== user.uid || game.phase !== "active" || !game.handle) {
+        throw new Error("Spelet er ikkje aktivt lenger.");
+      }
+      const oldHandle = game.handle;
+      let nextHandle = randomHandle();
+      while ((await get(ref(db, `handles/${nextHandle}`))).exists()) nextHandle = randomHandle();
+
+      const [playersSnapshot, resultsSnapshot] = await Promise.all([
+        get(ref(db, `games/${id}/players`)),
+        get(ref(db, `games/${id}/taskResults`))
+      ]);
+      const currentPlayers = (playersSnapshot.val() || {}) as Record<string, PlayerEntry>;
+      const currentResults = (resultsSnapshot.val() || {}) as Record<string, Record<string, TaskResult>>;
+      const validPlayers = Object.entries(currentPlayers).filter(([, player]) => typeof player?.name === "string" && typeof player.device === "string");
+      const pointsByPlayerMap = pointsByPlayer(currentResults);
+      const scoreboard = validPlayers
+        .map(([playerKey, player]) => ({ name: player.name, score: pointsByPlayerMap.get(playerKey) || 0 }))
+        .sort((first, second) => second.score - first.score);
+      const historyId = game.historyId || push(ref(db, `profiles/${user.uid}/history`)).key;
+      if (!historyId) throw new Error("Klarte ikkje å lage historikk-ID.");
+      await set(ref(db, `profiles/${user.uid}/history/${historyId}`), {
+        title: game.title || `Spel ${oldHandle}`,
+        endedAt: Date.now(),
+        participantCount: validPlayers.length,
+        scoreboard
+      });
+
+      await update(ref(db, `games/${id}`), {
+        phase: "lobby",
+        handle: nextHandle,
+        historyId: null,
+        questionNo: 0,
+        activeQuestionNo: null,
+        activeQuestionKey: null,
+        activeQuestionStatus: null,
+        pausedRemainingMs: null,
+        endsAt: null,
+        answer: null,
+        completedQuestions: null,
+        taskResults: null,
+        finishes: null,
+        finishOrder: null
+      });
+      await set(ref(db, `handles/${nextHandle}`), { gameId: id, ownerId: user.uid });
+      await remove(ref(db, `handles/${oldHandle}`));
+      await remove(ref(db, `games/${id}/players`));
+      await remove(ref(db, `games/${id}/playerUids`));
+    } catch (reason) {
+      setDeleteError(nynorskError(reason, "Klarte ikkje å avslutte spelet."));
+    } finally {
+      setEndingGame(false);
+    }
+  }
+
+  if (endingGame || user === undefined || (user && gamesOwnerId !== user.uid)) return <LoadingScreen />;
 
   const pageStyle: React.CSSProperties = { minHeight: "100vh", background: "#f2f4ef", color: "#202b27", fontFamily: "system-ui, sans-serif" };
   const inputStyle: React.CSSProperties = { boxSizing: "border-box", width: "100%", padding: 12, marginTop: 6, border: "1px solid #b9c3bc", borderRadius: 4, fontSize: 16 };
@@ -102,10 +165,10 @@ export default function Home() {
     .sort(([, a], [, b]) => (b.createdAt || 0) - (a.createdAt || 0)) : [];
 
   return (
-    <div style={pageStyle}>
+    <div className={`home-page festive-page${user ? "" : " home-page--guest"}`} style={pageStyle}>
       {!user ? (
-        <form onSubmit={submitAuth} style={{ boxSizing: "border-box", width: "min(100% - 32px, 400px)", margin: "10vh auto", padding: 28, background: "#fff", borderTop: "5px solid #155b4c", boxShadow: "0 12px 35px rgba(28,45,38,.1)" }}>
-          <p style={{ margin: "0 0 8px", color: "#67756d", fontSize: 13, textTransform: "uppercase" }}>Høveleg Gissing</p>
+        <form className="auth-form" onSubmit={submitAuth} style={{ boxSizing: "border-box", width: "min(100% - 32px, 400px)", margin: "10vh auto", padding: 28, background: "#fff", borderTop: "5px solid #155b4c", boxShadow: "0 12px 35px rgba(28,45,38,.1)" }}>
+          <p className="auth-brand">Høveleg<br />Gissing<span>.</span></p>
           <h1 style={{ margin: "0 0 24px" }}>{mode === "login" ? "Logg inn" : "Opprett profil"}</h1>
           <label htmlFor="username">Profilnamn</label>
           <input id="username" style={inputStyle} autoComplete="username" value={username} onChange={event => setUsername(event.target.value)} required maxLength={254} />
@@ -123,10 +186,10 @@ export default function Home() {
           </button>
         </form>
       ) : (
-        <main style={{ width: "min(100% - 40px, 850px)", minHeight: "100vh", boxSizing: "border-box", margin: "0 auto", display: "flex", flexDirection: "column", padding: "28px 0" }}>
-          <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, paddingBottom: 22, borderBottom: "1px solid #cbd2ca" }}>
+        <main className="home-content" style={{ width: "min(100% - 40px, 850px)", minHeight: "100vh", boxSizing: "border-box", margin: "0 auto", display: "flex", flexDirection: "column", padding: "28px 0" }}>
+          <header className="home-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, paddingBottom: 22, borderBottom: "1px solid #cbd2ca" }}>
             <div>
-              <p style={{ margin: 0, color: "#67756d", fontSize: 13, textTransform: "uppercase" }}>Høveleg Gissing</p>
+              <p className="festive-eyebrow">Høveleg Gissing</p>
               <h1 style={{ margin: "5px 0 0", fontSize: 25 }}>Hei, {profileName}</h1>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
@@ -153,6 +216,7 @@ export default function Home() {
                     </div>
                     <div style={{ display: "flex", gap: 8 }}>
                       <button type="button" onClick={() => nav(`/g/${game.handle}`)} style={{ ...primaryButton, padding: "9px 14px" }}>Opne</button>
+                      {game.phase === "active" && <button type="button" onClick={() => endGame(id)} style={{ padding: "9px 14px", border: "1px solid #a8342c", borderRadius: 4, background: "transparent", color: "#a8342c", cursor: "pointer" }}>Avslutt</button>}
                       {game.phase !== "active" && <button type="button" onClick={() => nav(`/g/${game.handle}/edit`)} style={{ padding: "9px 14px", border: "1px solid #155b4c", borderRadius: 4, background: "transparent", color: "#155b4c", cursor: "pointer" }}>Rediger</button>}
                       {game.phase !== "active" && <button type="button" onClick={() => deleteGame(id, game)} style={{ padding: "9px 14px", border: "1px solid #a8342c", borderRadius: 4, background: "transparent", color: "#a8342c", cursor: "pointer" }}>Slett</button>}
                     </div>

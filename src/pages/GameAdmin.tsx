@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, Navigate } from "react-router-dom";
-import { db, ref, get, set, update, remove, onValue, push } from "../firebase";
+import { db, ref, update, remove, onValue, push } from "../firebase";
 import type { DataSnapshot, GameMeta, PlayerEntry, TaskResult } from "../firebase";
-import { useAuth, qrUrl, nynorskError, useServerNow, randomHandle } from "../util";
+import { useAuth, qrUrl, nynorskError, useServerNow } from "../util";
 import Timer from "../components/Timer";
 import InactiveGame from "./InactiveGame";
 import { pointsByPlayer, rankTaskResults } from "../scoring";
 import LoadingScreen from "../components/LoadingScreen";
+import { QrCode } from "lucide-react";
 
 export default function GameAdmin() {
   const { handle } = useParams();
@@ -21,7 +22,6 @@ export default function GameAdmin() {
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
-  const [transitioning, setTransitioning] = useState(false);
   const expiredTaskRef = useRef("");
 
   useEffect(() => {
@@ -187,61 +187,6 @@ export default function GameAdmin() {
     }, `Klarte ikkje å kaste ut ${player.name}.`);
   }
 
-  async function endGame() {
-    if (!gameId || !user || !meta) return;
-    setTransitioning(true);
-    const finished = await runHostAction(async () => {
-      const oldHandle = handle || meta?.handle;
-      if (!oldHandle || !meta) return;
-      let nextHandle = randomHandle();
-      while ((await get(ref(db, `handles/${nextHandle}`))).exists()) nextHandle = randomHandle();
-
-      const [playersSnapshot, resultsSnapshot] = await Promise.all([
-        get(ref(db, `games/${gameId}/players`)),
-        get(ref(db, `games/${gameId}/taskResults`))
-      ]);
-      const currentPlayers = (playersSnapshot.val() || {}) as Record<string, PlayerEntry>;
-      const currentResults = (resultsSnapshot.val() || {}) as Record<string, Record<string, TaskResult>>;
-      const validPlayers = Object.entries(currentPlayers).filter(([, player]) => typeof player?.name === "string" && typeof player.device === "string");
-      const pointsByPlayerMap = pointsByPlayer(currentResults);
-      const scoreboard = validPlayers
-        .map(([playerKey, player]) => ({ name: player.name, score: pointsByPlayerMap.get(playerKey) || 0 }))
-        .sort((a, b) => b.score - a.score);
-      const historyId = meta.historyId || push(ref(db, `profiles/${user.uid}/history`)).key;
-      if (!historyId) throw new Error("Klarte ikkje å lage historikk-ID.");
-      await set(ref(db, `profiles/${user.uid}/history/${historyId}`), {
-        title: meta.title || `Spel ${oldHandle}`,
-        endedAt: Date.now(),
-        participantCount: validPlayers.length,
-        scoreboard
-      });
-
-      await update(ref(db, `games/${gameId}`), {
-        phase: "lobby",
-        handle: nextHandle,
-        historyId: null,
-        questionNo: 0,
-        activeQuestionNo: null,
-        activeQuestionKey: null,
-        activeQuestionStatus: null,
-        pausedRemainingMs: null,
-        endsAt: null,
-        answer: null,
-        completedQuestions: null,
-        taskResults: null,
-        finishes: null,
-        finishOrder: null
-      });
-      await set(ref(db, `handles/${nextHandle}`), { gameId, ownerId: user!.uid });
-      await remove(ref(db, `handles/${oldHandle}`));
-      await remove(ref(db, `games/${gameId}/players`));
-      await remove(ref(db, `games/${gameId}/playerUids`));
-      nav("/");
-    }, "Klarte ikkje å avslutte spelet.");
-    if (!finished) setTransitioning(false);
-  }
-
-  if (transitioning) return <LoadingScreen />;
   if (user === undefined || gameId === null) return <LoadingScreen />;
   if (gameId === "") return <InactiveGame />;
   if (!user) return <Navigate to="/" replace />;
@@ -275,11 +220,11 @@ export default function GameAdmin() {
   if (!meta) return <LoadingScreen />;
   if (meta.phase === "ended") return <InactiveGame />;
   if (meta.phase === "lobby") return (
-    <main style={{ ...page, maxWidth: 850, margin: "0 auto" }}>
-      <button type="button" onClick={() => nav("/")} style={{ ...secondary, marginBottom: 16 }}>Tilbake</button>
-      <section style={{ ...panel, textAlign: "center" }}>
-        <h1>{meta.title || `Spel «${handle}»`}</h1>
+    <main className="game-page game-lobby" style={{ ...page, maxWidth: 850, margin: "0 auto" }}>
+      <section className="festive-panel" style={{ ...panel, textAlign: "center" }}>
+        <h1 className="host-game-title">{meta.title || `Spel «${handle}»`}</h1>
         <img style={{ width: 200, height: 200, border: "1px solid #ddd", borderRadius: 6 }} src={qrUrl(joinLink)} alt="QR-kode for å bli med i spelet" />
+        <div><button type="button" className="host-brand festive-eyebrow" onClick={() => nav("/")} title="Tilbake til spela dine">Høveleg Gissing</button></div>
         <p style={{ margin: "6px 0 0", fontSize: 13 }}><a href={joinLink} target="_blank" rel="noreferrer" style={{ color: "#000" }}>eller trykk her</a></p>
         <h2>Spelarar ({playerList.length})</h2>
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 8 }}>
@@ -303,16 +248,13 @@ export default function GameAdmin() {
   );
 
   return (
-    <main style={page}>
-      <header style={{ maxWidth: 1200, margin: "0 auto 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
-        <div>
-          <button type="button" onClick={() => nav("/")} style={{ ...secondary, marginBottom: 10 }}>Tilbake</button>
-          <h1 style={{ margin: 0, fontSize: 25 }}>{meta.title || `Spel «${handle}»`}</h1>
+    <main className="game-page" style={page}>
+      <header className="game-header host-header festive-panel">
+        <div className="host-title-row">
+          <h1 className="host-game-title">{meta.title || `Spel «${handle}»`}</h1>
+          <button type="button" className="host-qr-button" onClick={() => setQrOpen(true)} aria-label="Vis QR-kode" title="Vis QR-kode"><QrCode size={21} aria-hidden="true" /></button>
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
-          <button type="button" style={secondary} onClick={() => setQrOpen(true)}>Vis QR-kode</button>
-          <button type="button" style={danger} onClick={endGame} disabled={busy}>Avslutt spelet</button>
-        </div>
+        <button type="button" className="host-brand festive-eyebrow" onClick={() => nav("/")} title="Tilbake til spela dine">Høveleg Gissing</button>
       </header>
       {actionError && <p role="alert" style={{ maxWidth: 1200, margin: "0 auto 14px", color: "#a8342c" }}>{actionError}</p>}
 
@@ -379,7 +321,7 @@ export default function GameAdmin() {
       </div>}
 
       <div style={{ width: "min(100%, 1200px)", margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 390px), 1fr))", gap: 18, alignItems: "start" }}>
-        <section style={panel}>
+        <section className="festive-panel" style={panel}>
           <h2 style={{ margin: "0 0 4px" }}>Poengtavle</h2>
           <p style={{ margin: "0 0 12px", color: "#637068" }}>{playerList.length} spelarar</p>
           {scoreboard.map((player, index) => (
@@ -390,7 +332,7 @@ export default function GameAdmin() {
           {playerList.length === 0 && <p>Ingen spelarar enno.</p>}
         </section>
 
-        <section style={panel}>
+        <section className="festive-panel" style={panel}>
           <h2 style={{ margin: "0 0 4px" }}>Oppgåver</h2>
           <div>
             {questions.map((question, index) => {

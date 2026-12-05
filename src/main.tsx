@@ -6,6 +6,7 @@ import GameAdmin from "./pages/GameAdmin";
 import Join from "./pages/Join";
 import Lobby from "./pages/Lobby";
 import GameEditor from "./pages/GameEditor";
+import "./theme.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

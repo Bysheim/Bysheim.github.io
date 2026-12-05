@@ -93,7 +93,7 @@ export default function TaskPlay({ gameId, meta, questionNo, playerKey, playerUi
   const cardStyle: React.CSSProperties = { maxWidth: 620, margin: "0 auto", padding: 22, background: "#fff", borderRadius: 6, boxShadow: "0 6px 24px rgba(28,45,38,.08)", fontFamily: "system-ui, sans-serif" };
 
   return (
-    <section style={cardStyle}>
+    <section className="festive-panel task-panel" style={cardStyle}>
       <button type="button" onClick={onBack} style={{ border: 0, padding: 0, background: "transparent", color: "#155b4c", cursor: "pointer" }}>Alle oppgåver</button>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 16 }}>
         <p style={{ margin: 0, color: "#66736b" }}>Oppgåve {questionNo}</p>

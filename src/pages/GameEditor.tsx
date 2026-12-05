@@ -172,9 +172,10 @@ export default function GameEditor() {
   if (!user) return null;
 
   return (
-    <div style={page}>
+    <div className="editor-page" style={page}>
       <main style={content}>
           <button type="button" onClick={() => nav("/")} style={{ marginBottom: 22, padding: 0, border: 0, background: "transparent", color: "#155b4c", cursor: "pointer" }}>Tilbake</button>
+      <p className="festive-eyebrow">Høveleg Gissing</p>
         <h1 style={{ margin: "0 0 24px", fontSize: 30 }}>{handle ? "Rediger spel" : "Opprett nytt spel"}</h1>
         {originalMeta?.phase === "active" && <p role="alert" style={{ padding: 12, background: "#fff1dc", color: "#694811" }}>Dette spelet har starta og kan ikkje redigerast no.</p>}
         <form onSubmit={saveGame}>

@@ -109,11 +109,11 @@ export default function Lobby() {
   const cardStyle: React.CSSProperties = { padding: 22, background: "#fff", borderRadius: 6, boxShadow: "0 6px 24px rgba(28,45,38,.08)" };
 
   return (
-    <main style={pageStyle}>
+    <main className="player-page" style={pageStyle}>
       <div style={contentStyle}>
-        <header style={{ marginBottom: 20 }}>
-          <p style={{ margin: 0, color: "#637068" }}>{meta.title || `Spel «${handle}»`}</p>
-          <h1 style={{ margin: "4px 0 0", fontSize: 26 }}>Oppgåvene dine</h1>
+        <header className="player-header festive-panel" style={{ marginBottom: 20 }}>
+          <p className="festive-eyebrow">Høveleg Gissing</p>
+          <h1 className="player-game-title">{meta.title || `Spel «${handle}»`}</h1>
         </header>
         {selectedQuestion && selectedQuestionNo ? (
           <TaskPlay
@@ -128,7 +128,7 @@ export default function Lobby() {
             onBack={() => setSelectedQuestionNo(null)}
           />
         ) : (
-          <section style={cardStyle}>
+          <section className="festive-panel" style={cardStyle}>
             {meta.phase === "lobby" && <p style={{ marginTop: 0, color: "#637068" }}>Ventar på at verten startar spelet. Du kan opne oppgåvene, men ikkje sende inn svar enno.</p>}
             {meta.phase === "active" && meta.activeQuestionNo && meta.activeQuestionStatus === "active" && <p style={{ marginTop: 0, color: "#155b4c", fontWeight: 600 }}>Oppgåve {meta.activeQuestionNo} er aktiv no.</p>}
             {meta.phase === "active" && meta.activeQuestionNo && meta.activeQuestionStatus === "paused" && <p style={{ marginTop: 0, color: "#8a6413", fontWeight: 600 }}>Oppgåve {meta.activeQuestionNo} er pausa.</p>}

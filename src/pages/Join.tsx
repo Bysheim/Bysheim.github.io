@@ -87,11 +87,12 @@ export default function Join() {
   if (gamePhase !== "lobby" && gamePhase !== "active") return <InactiveGame />;
 
   return (
-    <form style={card} onSubmit={submit}>
+    <form className="join-form" style={card} onSubmit={submit}>
+      <p className="festive-eyebrow">Høveleg Gissing</p>
       <h1>Skriv inn namnet ditt</h1>
       <input style={{ padding: 10, fontSize: 16, width: "100%", border: err ? "1px solid #c62828" : "1px solid #ccc", borderRadius: 8 }} autoFocus maxLength={50} value={name} onChange={e => setName(e.target.value)} />
       {err && <p style={{ color: "#c62828", fontSize: 14 }}>{err}</p>}
-      <button style={{ marginTop: 12, padding: 12, fontSize: 18, border: "none", borderRadius: 10, background: "#6d4aff", color: "#fff", cursor: "pointer" }}>Bli med</button>
+      <button style={{ marginTop: 12, padding: 12, fontSize: 18, border: "none", borderRadius: 4, background: "#a92f38", color: "#fff", cursor: "pointer" }}>Bli med</button>
     </form>
   );
 }
