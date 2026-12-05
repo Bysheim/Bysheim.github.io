@@ -1,0 +1,344 @@
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useParams, Navigate } from "react-router-dom";
+import { db, ref, get, set, update, remove, onValue, push } from "../firebase";
+import type { DataSnapshot, GameMeta, PlayerEntry, TaskResult } from "../firebase";
+import { useAuth, qrUrl, nynorskError, useServerNow, randomHandle } from "../util";
+import Timer from "../components/Timer";
+import InactiveGame from "./InactiveGame";
+
+export default function GameAdmin() {
+  const { handle } = useParams();
+  const nav = useNavigate();
+  const user = useAuth();
+  const now = useServerNow();
+  const [gameId, setGameId] = useState<string | null>(null);
+  const [meta, setMeta] = useState<GameMeta | null>(null);
+  const [players, setPlayers] = useState<Record<string, PlayerEntry>>({});
+  const [taskResults, setTaskResults] = useState<Record<string, Record<string, TaskResult>>>({});
+  const [selectedQuestionNo, setSelectedQuestionNo] = useState<number | null>(null);
+  const [actionError, setActionError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const expiredTaskRef = useRef("");
+
+  useEffect(() => {
+    if (!handle) return;
+    return onValue(ref(db, `handles/${handle}`), (snapshot: DataSnapshot) => {
+      setGameId(snapshot.val()?.gameId || "");
+    });
+  }, [handle]);
+
+  useEffect(() => {
+    if (!gameId) return;
+    const gameListener = onValue(ref(db, `games/${gameId}`), snapshot => setMeta(snapshot.val()));
+    const playersListener = onValue(ref(db, `games/${gameId}/players`), snapshot => setPlayers(snapshot.val() || {}));
+    const resultsListener = onValue(ref(db, `games/${gameId}/taskResults`), snapshot => setTaskResults(snapshot.val() || {}));
+    return () => { gameListener(); playersListener(); resultsListener(); };
+  }, [gameId]);
+
+  useEffect(() => {
+    if (!user || !gameId || !meta || meta.phase !== "active"
+      || meta.activeQuestionStatus !== "active" || !meta.activeQuestionNo
+      || !meta.endsAt || now < meta.endsAt) return;
+
+    const taskKey = `${gameId}:${meta.activeQuestionNo}:${meta.endsAt}`;
+    if (expiredTaskRef.current === taskKey) return;
+    expiredTaskRef.current = taskKey;
+    const completedQuestions = { ...(meta.completedQuestions || {}), [String(meta.activeQuestionNo)]: true };
+    void update(ref(db, `games/${gameId}`), {
+      activeQuestionStatus: "stopped",
+      endsAt: null,
+      completedQuestions
+    }).catch(reason => {
+      expiredTaskRef.current = "";
+      setActionError(nynorskError(reason, "Klarte ikkje å avslutte oppgåva då tida gjekk ut."));
+    });
+  }, [gameId, meta, now, user]);
+
+  async function runHostAction(action: () => Promise<void>, fallback: string) {
+    setActionError("");
+    setBusy(true);
+    try {
+      await action();
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : "";
+      setActionError(message.toLowerCase().includes("invalid token in path")
+        ? fallback
+        : nynorskError(reason, fallback));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function beginGame() {
+    if (!gameId || !user) return;
+    await runHostAction(async () => {
+      const historyRef = push(ref(db, `profiles/${user.uid}/history`));
+      await update(ref(db, `games/${gameId}`), { phase: "active", historyId: historyRef.key });
+    }, "Klarte ikkje å starte spelet.");
+  }
+
+  async function startTask(questionNo: number) {
+    if (!gameId || !meta) return;
+    const question = meta.questions?.[questionNo - 1];
+    if (!question) {
+      setActionError("Fann ikkje oppgåva.");
+      return;
+    }
+    const answer = question.answer;
+    if (!Array.isArray(answer) || answer.length !== question.routes
+      || answer.some(value => !Number.isInteger(value) || value < 1 || value > question.routes)
+      || new Set(answer).size !== question.routes) {
+      setActionError("Oppgåva manglar ein gyldig fasit.");
+      return;
+    }
+
+    setActionError("");
+    setBusy(true);
+    let failedStep = "lagre oppgåvetilstanden";
+    try {
+      const previousNo = meta.activeQuestionNo;
+      const completedQuestions = { ...(meta.completedQuestions || {}) };
+      delete completedQuestions[String(questionNo)];
+      if (previousNo && previousNo !== questionNo) completedQuestions[String(previousNo)] = true;
+      const updates: Record<string, unknown> = {
+        phase: "active",
+        activeQuestionNo: questionNo,
+        activeQuestionKey: String(questionNo),
+        activeQuestionStatus: "active",
+        endsAt: now + question.durationSec * 1000,
+        n: question.routes,
+        durationSec: question.durationSec,
+        answer,
+        completedQuestions
+      };
+      await update(ref(db, `games/${gameId}`), updates);
+      setSelectedQuestionNo(questionNo);
+    } catch (reason) {
+      console.error("Start av oppgåve feila", { failedStep, gameId, questionNo, reason });
+      const message = reason instanceof Error ? reason.message.toLowerCase() : "";
+      setActionError(message.includes("invalid token in path")
+        ? `Firebase avviste ei databaseadresse då appen prøvde å ${failedStep}.`
+        : nynorskError(reason, `Klarte ikkje å ${failedStep}.`));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function stopTask(questionNo: number) {
+    if (!gameId) return;
+    await runHostAction(async () => {
+      const completedQuestions = { ...(meta?.completedQuestions || {}), [String(questionNo)]: true };
+      await update(ref(db, `games/${gameId}`), {
+        activeQuestionStatus: "stopped",
+        endsAt: null,
+        completedQuestions
+      });
+    }, "Klarte ikkje å stoppe oppgåva.");
+  }
+
+  async function kickPlayer(player: PlayerEntry & { key: string; uid?: string }) {
+    if (!gameId) return;
+    await runHostAction(async () => {
+      await remove(ref(db, `games/${gameId}/players/${player.key}`));
+      if (player.uid) await remove(ref(db, `games/${gameId}/playerUids/${player.uid}`));
+    }, `Klarte ikkje å kaste ut ${player.name}.`);
+  }
+
+  async function endGame() {
+    if (!gameId || !user || !meta) return;
+    await runHostAction(async () => {
+      const oldHandle = handle || meta?.handle;
+      if (!oldHandle || !meta) return;
+      let nextHandle = randomHandle();
+      while ((await get(ref(db, `handles/${nextHandle}`))).exists()) nextHandle = randomHandle();
+
+      const [playersSnapshot, resultsSnapshot] = await Promise.all([
+        get(ref(db, `games/${gameId}/players`)),
+        get(ref(db, `games/${gameId}/taskResults`))
+      ]);
+      const currentPlayers = (playersSnapshot.val() || {}) as Record<string, PlayerEntry>;
+      const currentResults = (resultsSnapshot.val() || {}) as Record<string, Record<string, TaskResult>>;
+      const validPlayers = Object.entries(currentPlayers).filter(([, player]) => typeof player?.name === "string" && typeof player.device === "string");
+      const pointsByPlayer = new Map<string, number>();
+      Object.values(currentResults).forEach(results => {
+        Object.entries(results).forEach(([playerKey, result]) => {
+          pointsByPlayer.set(playerKey, (pointsByPlayer.get(playerKey) || 0) + result.points);
+        });
+      });
+      const scoreboard = validPlayers
+        .map(([playerKey, player]) => ({ name: player.name, score: pointsByPlayer.get(playerKey) || 0 }))
+        .sort((a, b) => b.score - a.score);
+      const historyId = meta.historyId || push(ref(db, `profiles/${user.uid}/history`)).key;
+      if (!historyId) throw new Error("Klarte ikkje å lage historikk-ID.");
+      await set(ref(db, `profiles/${user.uid}/history/${historyId}`), {
+        title: meta.title || `Spel ${oldHandle}`,
+        endedAt: Date.now(),
+        participantCount: validPlayers.length,
+        scoreboard
+      });
+
+      await update(ref(db, `games/${gameId}`), {
+        phase: "lobby",
+        handle: nextHandle,
+        historyId: null,
+        questionNo: 0,
+        activeQuestionNo: null,
+        activeQuestionKey: null,
+        activeQuestionStatus: null,
+        endsAt: null,
+        answer: null,
+        completedQuestions: null,
+        taskResults: null,
+        finishes: null,
+        finishOrder: null
+      });
+      await set(ref(db, `handles/${nextHandle}`), { gameId, ownerId: user!.uid });
+      await remove(ref(db, `handles/${oldHandle}`));
+      await remove(ref(db, `games/${gameId}/players`));
+      await remove(ref(db, `games/${gameId}/playerUids`));
+      nav("/");
+    }, "Klarte ikkje å avslutte spelet.");
+  }
+
+  if (user === undefined || gameId === null) return <p style={{ textAlign: "center" }}>Lastar spelet…</p>;
+  if (gameId === "") return <InactiveGame />;
+  if (!user) return <Navigate to="/" replace />;
+  if (meta && meta.ownerId !== user.uid) return <Navigate to="/" replace />;
+
+  const playerList = Object.entries(players)
+    .filter(([, player]) => typeof player?.name === "string" && typeof player.device === "string")
+    .map(([key, player]) => ({ key, ...player }));
+  const taskScores = new Map<string, number>();
+  Object.values(taskResults).forEach(results => {
+    Object.entries(results).forEach(([playerKey, result]) => {
+      taskScores.set(playerKey, (taskScores.get(playerKey) || 0) + result.points);
+    });
+  });
+  const scoreboard = playerList
+    .map(player => ({ ...player, score: taskScores.get(player.key) || 0 }))
+    .sort((a, b) => b.score - a.score);
+  const questions = meta?.questions || [];
+  const selectedQuestion = selectedQuestionNo ? questions[selectedQuestionNo - 1] : null;
+  const activeQuestion = meta?.activeQuestionNo === selectedQuestionNo && meta.activeQuestionStatus === "active";
+  const correctAnswers = selectedQuestionNo ? Object.values(taskResults[String(selectedQuestionNo)] || {}) : [];
+  const joinLink = `${location.origin}/g/${handle}/join`;
+
+  const button: React.CSSProperties = { padding: "10px 14px", border: 0, borderRadius: 4, background: "#155b4c", color: "#fff", cursor: "pointer", fontSize: 14, fontWeight: 600 };
+  const secondary: React.CSSProperties = { ...button, border: "1px solid #155b4c", background: "#fff", color: "#155b4c" };
+  const danger: React.CSSProperties = { ...button, background: "#a8342c" };
+  const panel: React.CSSProperties = { background: "#fff", borderRadius: 6, padding: 20, boxShadow: "0 6px 24px rgba(28,45,38,.07)" };
+  const page: React.CSSProperties = { minHeight: "100vh", boxSizing: "border-box", padding: 24, background: "#f2f4ef", color: "#202b27", fontFamily: "system-ui, sans-serif" };
+
+  if (!meta) return <p style={{ textAlign: "center" }}>Lastar spelet…</p>;
+  if (meta.phase === "ended") return <InactiveGame />;
+  if (meta.phase === "lobby") return (
+    <main style={{ ...page, maxWidth: 850, margin: "0 auto" }}>
+      <button type="button" onClick={() => nav("/")} style={{ ...secondary, marginBottom: 16 }}>Tilbake</button>
+      <section style={{ ...panel, textAlign: "center" }}>
+        <h1>{meta.title || `Spel «${handle}»`}</h1>
+        <img style={{ width: 200, height: 200, border: "1px solid #ddd", borderRadius: 6 }} src={qrUrl(joinLink)} alt="QR-kode for å bli med i spelet" />
+        <p style={{ margin: "6px 0 0", fontSize: 13 }}><a href={joinLink} target="_blank" rel="noreferrer" style={{ color: "#000" }}>eller trykk her</a></p>
+        <h2>Spelarar ({playerList.length})</h2>
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 8 }}>
+          {playerList.map(player => (
+            <button
+              key={player.key}
+              type="button"
+              title={`Trykk for å kaste ut ${player.name}`}
+              aria-label={`Kast ut ${player.name}`}
+              disabled={busy}
+              onClick={() => kickPlayer(player)}
+              style={{ padding: "7px 12px", border: "1px solid #cbd9cf", background: "#e4f2e9", borderRadius: 4, color: "#202b27", cursor: busy ? "default" : "pointer" }}
+            >{player.name}</button>
+          ))}
+          {playerList.length === 0 && <p>Ingen har blitt med enno.</p>}
+        </div>
+        {actionError && <p role="alert" style={{ color: "#a8342c" }}>{actionError}</p>}
+        <button type="button" style={{ ...button, marginTop: 20 }} onClick={beginGame} disabled={busy || playerList.length === 0}>Start spelet</button>
+      </section>
+    </main>
+  );
+
+  return (
+    <main style={page}>
+      <header style={{ maxWidth: 1200, margin: "0 auto 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+        <div>
+          <button type="button" onClick={() => nav("/")} style={{ ...secondary, marginBottom: 10 }}>Tilbake</button>
+          <h1 style={{ margin: 0, fontSize: 25 }}>{meta.title || `Spel «${handle}»`}</h1>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button type="button" style={secondary} onClick={() => setQrOpen(true)}>Vis QR-kode</button>
+          <button type="button" style={danger} onClick={endGame} disabled={busy}>Avslutt spelet</button>
+        </div>
+      </header>
+      {actionError && <p role="alert" style={{ maxWidth: 1200, margin: "0 auto 14px", color: "#a8342c" }}>{actionError}</p>}
+
+      {qrOpen && <div role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setQrOpen(false); }} style={{ position: "fixed", inset: 0, zIndex: 5, display: "grid", placeItems: "center", padding: 16, background: "rgba(18,30,26,.48)" }}>
+        <section role="dialog" aria-modal="true" aria-labelledby="join-qr-title" style={{ width: "min(100%, 340px)", padding: 20, background: "#fff", borderRadius: 6, boxShadow: "0 20px 60px rgba(0,0,0,.2)", textAlign: "center" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+            <h2 id="join-qr-title" style={{ margin: 0, fontSize: 18 }}>Bli med i spelet</h2>
+            <button type="button" onClick={() => setQrOpen(false)} style={secondary}>Lukk</button>
+          </div>
+          <img style={{ display: "block", width: 240, height: 240, maxWidth: "100%", margin: "16px auto 0", border: "1px solid #ddd", borderRadius: 4 }} src={qrUrl(joinLink)} alt="QR-kode for å bli med i spelet" />
+          <p style={{ margin: "6px 0 0", fontSize: 13 }}><a href={joinLink} target="_blank" rel="noreferrer" style={{ color: "#000" }}>eller trykk her</a></p>
+        </section>
+      </div>}
+
+      <div style={{ width: "min(100%, 1200px)", margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 390px), 1fr))", gap: 18, alignItems: "start" }}>
+        <section style={panel}>
+          <h2 style={{ margin: "0 0 4px" }}>Poengtavle</h2>
+          <p style={{ margin: "0 0 12px", color: "#637068" }}>{playerList.length} spelarar</p>
+          {scoreboard.map((player, index) => (
+            <div key={player.key} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "12px 0", borderTop: "1px solid #e1e5e0" }}>
+              <span>{index + 1}. {player.name}</span><strong>{player.score} poeng</strong>
+            </div>
+          ))}
+          {playerList.length === 0 && <p>Ingen spelarar enno.</p>}
+        </section>
+
+        <section style={panel}>
+          <h2 style={{ margin: "0 0 4px" }}>Oppgåver</h2>
+          {selectedQuestion && selectedQuestionNo ? (
+            <div>
+              <button type="button" onClick={() => setSelectedQuestionNo(null)} style={{ ...secondary, margin: "10px 0" }}>Alle oppgåver</button>
+              <h3 style={{ margin: "8px 0" }}>Oppgåve {selectedQuestionNo}: {selectedQuestion.text}</h3>
+              {activeQuestion ? <>
+                <p style={{ margin: "12px 0", color: "#155b4c", fontWeight: 700 }}>Oppgåva er aktiv</p>
+                <Timer endsAt={meta.endsAt} size="small" />
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "16px 0" }}>
+                  <button type="button" style={secondary} onClick={() => startTask(selectedQuestionNo)} disabled={busy}>Start tida på nytt</button>
+                  <button type="button" style={danger} onClick={() => stopTask(selectedQuestionNo)} disabled={busy}>Stopp oppgåva</button>
+                </div>
+              </> : <>
+                <p style={{ margin: "12px 0", color: meta.completedQuestions?.[String(selectedQuestionNo)] ? "#237044" : "#637068", fontWeight: 600 }}>
+                  {meta.completedQuestions?.[String(selectedQuestionNo)] ? "Oppgåva er fullført" : "Oppgåva er ikkje aktiv"}
+                </p>
+                <button type="button" style={button} onClick={() => startTask(selectedQuestionNo)} disabled={busy}>Start oppgåva og tidtakaren</button>
+              </>}
+              <h4 style={{ margin: "24px 0 8px" }}>Har svart rett ({correctAnswers.length})</h4>
+              {correctAnswers.map((result, index) => <p key={result.uid} style={{ margin: 0, padding: "9px 0", borderTop: "1px solid #e1e5e0" }}>{index + 1}. {result.name} <strong style={{ float: "right" }}>+{result.points}</strong></p>)}
+              {correctAnswers.length === 0 && <p style={{ color: "#637068" }}>Ingen har svart rett enno.</p>}
+            </div>
+          ) : (
+            <div>
+              {questions.map((question, index) => {
+                const questionNo = index + 1;
+                const isActive = meta.activeQuestionNo === questionNo && meta.activeQuestionStatus === "active";
+                const isComplete = Boolean(meta.completedQuestions?.[String(questionNo)]);
+                const timedOut = isActive && Boolean(meta.endsAt && now >= meta.endsAt);
+                return (
+                  <button key={questionNo} type="button" onClick={() => setSelectedQuestionNo(questionNo)} style={{ display: "flex", width: "100%", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "14px 0", border: 0, borderTop: "1px solid #e1e5e0", background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" }}>
+                    <span><strong style={{ display: "block" }}>Oppgåve {questionNo}</strong><span style={{ color: "#637068" }}>{question.text}</span></span>
+                    <strong style={{ flex: "0 0 auto", color: isActive ? timedOut ? "#a8342c" : "#155b4c" : isComplete ? "#237044" : "#637068", fontSize: 13 }}>{isActive ? timedOut ? "Tida er ute" : "Aktiv" : isComplete ? "Fullført" : "Ikkje starta"}</strong>
+                  </button>
+                );
+              })}
+              {questions.length === 0 && <p>Spelet har ingen oppgåver.</p>}
+            </div>
+          )}
+        </section>
+      </div>
+    </main>
+  );
+}
