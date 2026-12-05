@@ -5,6 +5,7 @@ import type { DataSnapshot, GameMeta, PlayerEntry, TaskResult } from "../firebas
 import { useAuth, qrUrl, nynorskError, useServerNow, randomHandle } from "../util";
 import Timer from "../components/Timer";
 import InactiveGame from "./InactiveGame";
+import { pointsByPlayer, rankTaskResults } from "../scoring";
 
 export default function GameAdmin() {
   const { handle } = useParams();
@@ -37,7 +38,7 @@ export default function GameAdmin() {
   }, [gameId]);
 
   useEffect(() => {
-    if (!user || !gameId || !meta || meta.phase !== "active"
+    if (now === null || !user || !gameId || !meta || meta.phase !== "active"
       || meta.activeQuestionStatus !== "active" || !meta.activeQuestionNo
       || !meta.endsAt || now < meta.endsAt) return;
 
@@ -80,6 +81,10 @@ export default function GameAdmin() {
 
   async function startTask(questionNo: number) {
     if (!gameId || !meta) return;
+    if (now === null) {
+      setActionError("Vent litt medan serverklokka blir lasta.");
+      return;
+    }
     const question = meta.questions?.[questionNo - 1];
     if (!question) {
       setActionError("Fann ikkje oppgåva.");
@@ -100,12 +105,17 @@ export default function GameAdmin() {
       const previousNo = meta.activeQuestionNo;
       const completedQuestions = { ...(meta.completedQuestions || {}) };
       delete completedQuestions[String(questionNo)];
-      if (previousNo && previousNo !== questionNo) completedQuestions[String(previousNo)] = true;
+      if (previousNo && previousNo !== questionNo
+        && (meta.activeQuestionStatus === "paused"
+          || (meta.activeQuestionStatus === "active" && meta.endsAt !== undefined && now < meta.endsAt))) {
+        completedQuestions[String(previousNo)] = true;
+      }
       const updates: Record<string, unknown> = {
         phase: "active",
         activeQuestionNo: questionNo,
         activeQuestionKey: String(questionNo),
         activeQuestionStatus: "active",
+        pausedRemainingMs: null,
         endsAt: now + question.durationSec * 1000,
         n: question.routes,
         durationSec: question.durationSec,
@@ -131,10 +141,38 @@ export default function GameAdmin() {
       const completedQuestions = { ...(meta?.completedQuestions || {}), [String(questionNo)]: true };
       await update(ref(db, `games/${gameId}`), {
         activeQuestionStatus: "stopped",
+        pausedRemainingMs: null,
         endsAt: null,
         completedQuestions
       });
     }, "Klarte ikkje å stoppe oppgåva.");
+  }
+
+  async function pauseTask(questionNo: number) {
+    if (!gameId || !meta || now === null || meta.activeQuestionNo !== questionNo || !meta.endsAt) return;
+    await runHostAction(async () => {
+      await update(ref(db, `games/${gameId}`), {
+        activeQuestionStatus: "paused",
+        pausedRemainingMs: Math.max(0, meta.endsAt! - now),
+        endsAt: null
+      });
+    }, "Klarte ikkje å pause oppgåva.");
+  }
+
+  async function resumeTask(questionNo: number) {
+    if (!gameId || !meta || now === null || meta.activeQuestionNo !== questionNo) return;
+    const remaining = meta.pausedRemainingMs;
+    if (remaining === undefined || remaining <= 0) {
+      await startTask(questionNo);
+      return;
+    }
+    await runHostAction(async () => {
+      await update(ref(db, `games/${gameId}`), {
+        activeQuestionStatus: "active",
+        endsAt: now + remaining,
+        pausedRemainingMs: null
+      });
+    }, "Klarte ikkje å halde fram oppgåva.");
   }
 
   async function kickPlayer(player: PlayerEntry & { key: string; uid?: string }) {
@@ -160,14 +198,9 @@ export default function GameAdmin() {
       const currentPlayers = (playersSnapshot.val() || {}) as Record<string, PlayerEntry>;
       const currentResults = (resultsSnapshot.val() || {}) as Record<string, Record<string, TaskResult>>;
       const validPlayers = Object.entries(currentPlayers).filter(([, player]) => typeof player?.name === "string" && typeof player.device === "string");
-      const pointsByPlayer = new Map<string, number>();
-      Object.values(currentResults).forEach(results => {
-        Object.entries(results).forEach(([playerKey, result]) => {
-          pointsByPlayer.set(playerKey, (pointsByPlayer.get(playerKey) || 0) + result.points);
-        });
-      });
+      const pointsByPlayerMap = pointsByPlayer(currentResults);
       const scoreboard = validPlayers
-        .map(([playerKey, player]) => ({ name: player.name, score: pointsByPlayer.get(playerKey) || 0 }))
+        .map(([playerKey, player]) => ({ name: player.name, score: pointsByPlayerMap.get(playerKey) || 0 }))
         .sort((a, b) => b.score - a.score);
       const historyId = meta.historyId || push(ref(db, `profiles/${user.uid}/history`)).key;
       if (!historyId) throw new Error("Klarte ikkje å lage historikk-ID.");
@@ -186,6 +219,7 @@ export default function GameAdmin() {
         activeQuestionNo: null,
         activeQuestionKey: null,
         activeQuestionStatus: null,
+        pausedRemainingMs: null,
         endsAt: null,
         answer: null,
         completedQuestions: null,
@@ -209,19 +243,20 @@ export default function GameAdmin() {
   const playerList = Object.entries(players)
     .filter(([, player]) => typeof player?.name === "string" && typeof player.device === "string")
     .map(([key, player]) => ({ key, ...player }));
-  const taskScores = new Map<string, number>();
-  Object.values(taskResults).forEach(results => {
-    Object.entries(results).forEach(([playerKey, result]) => {
-      taskScores.set(playerKey, (taskScores.get(playerKey) || 0) + result.points);
-    });
-  });
+  const taskScores = pointsByPlayer(taskResults);
   const scoreboard = playerList
     .map(player => ({ ...player, score: taskScores.get(player.key) || 0 }))
     .sort((a, b) => b.score - a.score);
   const questions = meta?.questions || [];
   const selectedQuestion = selectedQuestionNo ? questions[selectedQuestionNo - 1] : null;
   const activeQuestion = meta?.activeQuestionNo === selectedQuestionNo && meta.activeQuestionStatus === "active";
-  const correctAnswers = selectedQuestionNo ? Object.values(taskResults[String(selectedQuestionNo)] || {}) : [];
+  const pausedQuestion = meta?.activeQuestionNo === selectedQuestionNo && meta.activeQuestionStatus === "paused";
+  const correctAnswers = selectedQuestionNo ? rankTaskResults(taskResults[String(selectedQuestionNo)] || {}) : [];
+  const taskTimeLeft = meta?.endsAt && now !== null ? Math.max(0, meta.endsAt - now) : 0;
+  const taskRemainingMs = pausedQuestion ? meta?.pausedRemainingMs || 0 : taskTimeLeft;
+  const taskTimePercent = selectedQuestion && (activeQuestion || pausedQuestion)
+    ? Math.max(0, Math.min(100, taskRemainingMs / (selectedQuestion.durationSec * 1000) * 100))
+    : 0;
   const joinLink = `${location.origin}/g/${handle}/join`;
 
   const button: React.CSSProperties = { padding: "10px 14px", border: 0, borderRadius: 4, background: "#155b4c", color: "#fff", cursor: "pointer", fontSize: 14, fontWeight: 600 };
@@ -285,6 +320,57 @@ export default function GameAdmin() {
         </section>
       </div>}
 
+      {selectedQuestion && selectedQuestionNo && <div
+        role="presentation"
+        onMouseDown={event => { if (event.target === event.currentTarget) setSelectedQuestionNo(null); }}
+        style={{ position: "fixed", inset: 0, zIndex: 4, display: "grid", placeItems: "center", padding: 16, background: "rgba(18,30,26,.48)" }}
+      >
+        <section role="dialog" aria-modal="true" aria-labelledby="task-dialog-title" style={{ width: "min(100%, 700px)", maxHeight: "90vh", overflowY: "auto", padding: 28, background: "#fff", borderRadius: 6, boxShadow: "0 20px 60px rgba(0,0,0,.2)" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <p style={{ margin: 0, color: "#637068" }}>Oppgåve {selectedQuestionNo}</p>
+            <button type="button" style={secondary} onClick={() => setSelectedQuestionNo(null)}>Lukk</button>
+          </div>
+          <h1 id="task-dialog-title" style={{ margin: "18px 0 24px", fontSize: 32, lineHeight: 1.2 }}>{selectedQuestion.text}</h1>
+
+          {activeQuestion || pausedQuestion ? <>
+            <p style={{ margin: "0 0 8px", color: activeQuestion ? "#155b4c" : "#8a6413", fontWeight: 700 }}>{activeQuestion ? "Oppgåva er aktiv" : "Oppgåva er pausa"}</p>
+            <div style={{ display: "flex", justifyContent: "center", padding: "14px 0 18px" }}>
+              {pausedQuestion
+                ? <Timer remainingMs={taskRemainingMs} size="big" />
+                : <Timer endsAt={meta.endsAt} size="big" />}
+            </div>
+            <div
+              role="progressbar"
+              aria-label="Tid att på oppgåva"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(taskTimePercent)}
+              style={{ height: 12, overflow: "hidden", borderRadius: 6, background: "#e2e8e3" }}
+            >
+              <div style={{ width: `${taskTimePercent}%`, height: "100%", background: taskTimePercent <= 20 ? "#a8342c" : "#25805d", transition: "width .2s linear" }} />
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 18 }}>
+              {activeQuestion
+                ? <button type="button" style={secondary} onClick={() => pauseTask(selectedQuestionNo)} disabled={busy}>Pause tida</button>
+                : <button type="button" style={button} onClick={() => resumeTask(selectedQuestionNo)} disabled={busy}>Hald fram</button>}
+              <button type="button" style={secondary} onClick={() => startTask(selectedQuestionNo)} disabled={busy}>Start tida på nytt</button>
+              <button type="button" style={danger} onClick={() => stopTask(selectedQuestionNo)} disabled={busy}>Avslutt oppgåva</button>
+            </div>
+          </> : <button type="button" style={button} onClick={() => startTask(selectedQuestionNo)} disabled={busy}>
+            Start oppgåva
+          </button>}
+
+          {actionError && <p role="alert" style={{ color: "#a8342c" }}>{actionError}</p>}
+          <h2 style={{ margin: "28px 0 8px", fontSize: 19 }}>Har svart rett ({correctAnswers.length})</h2>
+          {correctAnswers.map(({ key, result, place, points }) => (
+            <div key={key} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "11px 0", borderTop: "1px solid #e1e5e0" }}>
+              <span>{place}. {result.name}</span><strong>{points} poeng</strong>
+            </div>
+          ))}
+          {correctAnswers.length === 0 && <p style={{ color: "#637068" }}>Ingen har svart rett enno.</p>}
+        </section>
+      </div>}
+
       <div style={{ width: "min(100%, 1200px)", margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 390px), 1fr))", gap: 18, alignItems: "start" }}>
         <section style={panel}>
           <h2 style={{ margin: "0 0 4px" }}>Poengtavle</h2>
@@ -299,44 +385,22 @@ export default function GameAdmin() {
 
         <section style={panel}>
           <h2 style={{ margin: "0 0 4px" }}>Oppgåver</h2>
-          {selectedQuestion && selectedQuestionNo ? (
-            <div>
-              <button type="button" onClick={() => setSelectedQuestionNo(null)} style={{ ...secondary, margin: "10px 0" }}>Alle oppgåver</button>
-              <h3 style={{ margin: "8px 0" }}>Oppgåve {selectedQuestionNo}: {selectedQuestion.text}</h3>
-              {activeQuestion ? <>
-                <p style={{ margin: "12px 0", color: "#155b4c", fontWeight: 700 }}>Oppgåva er aktiv</p>
-                <Timer endsAt={meta.endsAt} size="small" />
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "16px 0" }}>
-                  <button type="button" style={secondary} onClick={() => startTask(selectedQuestionNo)} disabled={busy}>Start tida på nytt</button>
-                  <button type="button" style={danger} onClick={() => stopTask(selectedQuestionNo)} disabled={busy}>Stopp oppgåva</button>
-                </div>
-              </> : <>
-                <p style={{ margin: "12px 0", color: meta.completedQuestions?.[String(selectedQuestionNo)] ? "#237044" : "#637068", fontWeight: 600 }}>
-                  {meta.completedQuestions?.[String(selectedQuestionNo)] ? "Oppgåva er fullført" : "Oppgåva er ikkje aktiv"}
-                </p>
-                <button type="button" style={button} onClick={() => startTask(selectedQuestionNo)} disabled={busy}>Start oppgåva og tidtakaren</button>
-              </>}
-              <h4 style={{ margin: "24px 0 8px" }}>Har svart rett ({correctAnswers.length})</h4>
-              {correctAnswers.map((result, index) => <p key={result.uid} style={{ margin: 0, padding: "9px 0", borderTop: "1px solid #e1e5e0" }}>{index + 1}. {result.name} <strong style={{ float: "right" }}>+{result.points}</strong></p>)}
-              {correctAnswers.length === 0 && <p style={{ color: "#637068" }}>Ingen har svart rett enno.</p>}
-            </div>
-          ) : (
-            <div>
-              {questions.map((question, index) => {
-                const questionNo = index + 1;
-                const isActive = meta.activeQuestionNo === questionNo && meta.activeQuestionStatus === "active";
-                const isComplete = Boolean(meta.completedQuestions?.[String(questionNo)]);
-                const timedOut = isActive && Boolean(meta.endsAt && now >= meta.endsAt);
-                return (
-                  <button key={questionNo} type="button" onClick={() => setSelectedQuestionNo(questionNo)} style={{ display: "flex", width: "100%", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "14px 0", border: 0, borderTop: "1px solid #e1e5e0", background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" }}>
-                    <span><strong style={{ display: "block" }}>Oppgåve {questionNo}</strong><span style={{ color: "#637068" }}>{question.text}</span></span>
-                    <strong style={{ flex: "0 0 auto", color: isActive ? timedOut ? "#a8342c" : "#155b4c" : isComplete ? "#237044" : "#637068", fontSize: 13 }}>{isActive ? timedOut ? "Tida er ute" : "Aktiv" : isComplete ? "Fullført" : "Ikkje starta"}</strong>
-                  </button>
-                );
-              })}
-              {questions.length === 0 && <p>Spelet har ingen oppgåver.</p>}
-            </div>
-          )}
+          <div>
+            {questions.map((question, index) => {
+              const questionNo = index + 1;
+              const isActive = meta.activeQuestionNo === questionNo && meta.activeQuestionStatus === "active";
+                const isPaused = meta.activeQuestionNo === questionNo && meta.activeQuestionStatus === "paused";
+              const isComplete = Boolean(meta.completedQuestions?.[String(questionNo)]);
+                const timedOut = isActive && now !== null && Boolean(meta.endsAt && now >= meta.endsAt);
+              return (
+                <button key={questionNo} type="button" onClick={() => setSelectedQuestionNo(questionNo)} style={{ display: "flex", width: "100%", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "14px 0", border: 0, borderTop: "1px solid #e1e5e0", background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" }}>
+                  <span><strong style={{ display: "block" }}>Oppgåve {questionNo}</strong><span style={{ color: "#637068" }}>{question.text}</span></span>
+                    <strong style={{ flex: "0 0 auto", color: isActive ? timedOut ? "#a8342c" : "#155b4c" : isPaused ? "#8a6413" : isComplete ? "#237044" : "#637068", fontSize: 13 }}>{isActive ? timedOut ? "Tida er ute" : "Aktiv" : isPaused ? "Pausa" : isComplete ? "Fullført" : "Ikkje starta"}</strong>
+                </button>
+              );
+            })}
+            {questions.length === 0 && <p>Spelet har ingen oppgåver.</p>}
+          </div>
         </section>
       </div>
     </main>

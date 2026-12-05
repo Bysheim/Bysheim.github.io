@@ -50,7 +50,7 @@
             "$player": {
               ".read": true,
               ".write": "auth != null && !data.exists() && auth.uid == newData.child('uid').val() && root.child('games').child($game).child('playerUids').child(auth.uid).child('key').val() == $player && root.child('games').child($game).child('phase').val() == 'active' && root.child('games').child($game).child('activeQuestionKey').val() == $questionNo && root.child('games').child($game).child('activeQuestionStatus').val() == 'active' && root.child('games').child($game).child('endsAt').val() > now",
-              ".validate": "newData.hasChildren(['uid', 'name', 'points', 'completedAt']) && newData.child('uid').isString() && newData.child('name').isString() && newData.child('points').val() == 10 && newData.child('completedAt').isNumber()"
+              ".validate": "newData.hasChildren(['uid', 'name', 'completedAt']) && newData.child('uid').isString() && newData.child('name').isString() && newData.child('completedAt').isNumber()"
             }
           }
         },

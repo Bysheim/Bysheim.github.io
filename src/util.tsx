@@ -58,13 +58,24 @@ export function shuffled<T>(arr: T[]): T[] {
 }
 
 // --- Servertid: estimert "no" basert på .info/serverTimeOffset ---
-export function useServerNow(): number {
-  const [now, setNow] = useState(Date.now());
-  const offsetRef = useRef(0);
+export function useServerNow(): number | null {
+  const [now, setNow] = useState<number | null>(null);
+  const offsetRef = useRef<number | null>(null);
   useEffect(() => {
-    const off = onValue(ref(db, ".info/serverTimeOffset"), s => { offsetRef.current = s.val() ?? 0; });
-    const iv = setInterval(() => setNow(Date.now() + offsetRef.current), 250);
-    return () => { off(); clearInterval(iv); };
+    let interval: ReturnType<typeof setInterval> | undefined;
+    const off = onValue(ref(db, ".info/serverTimeOffset"), snapshot => {
+      const offset = snapshot.val();
+      if (typeof offset !== "number") return;
+      offsetRef.current = offset;
+      setNow(Date.now() + offset);
+      if (!interval) interval = setInterval(() => {
+        if (offsetRef.current !== null) setNow(Date.now() + offsetRef.current);
+      }, 250);
+    });
+    return () => {
+      off();
+      if (interval) clearInterval(interval);
+    };
   }, []);
   return now;
 }

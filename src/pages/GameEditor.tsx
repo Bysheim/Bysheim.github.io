@@ -5,8 +5,10 @@ import {
 } from "../firebase";
 import type { GameMeta, GameQuestion } from "../firebase";
 import { useAuth, randomHandle, nynorskError } from "../util";
+import NumberOrder from "../components/NumberOrder";
 
-const emptyQuestion = (): GameQuestion => ({ text: "", routes: 4, durationSec: 60, answer: Array(4).fill(0) });
+const sequence = (count: number) => Array.from({ length: count }, (_, index) => index + 1);
+const emptyQuestion = (): GameQuestion => ({ text: "", routes: 4, durationSec: 60, answer: sequence(4) });
 
 export default function GameEditor() {
   const { handle } = useParams();
@@ -19,8 +21,6 @@ export default function GameEditor() {
   const [loading, setLoading] = useState(Boolean(handle));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [answerErrors, setAnswerErrors] = useState<Record<number, string>>({});
-  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (user === undefined) return;
@@ -54,9 +54,9 @@ export default function GameEditor() {
           setQuestions(game.questions?.length
             ? game.questions.map(question => ({
               ...question,
-              answer: Array.from({ length: question.routes }, (_, slotIndex) => Array.isArray(question.answer) ? question.answer[slotIndex] || 0 : 0)
+              answer: Array.from({ length: question.routes }, (_, slotIndex) => Array.isArray(question.answer) ? question.answer[slotIndex] || slotIndex + 1 : slotIndex + 1)
             }))
-            : [{ ...emptyQuestion(), routes: game.n || 4, durationSec: game.durationSec || 60, answer: Array(game.n || 4).fill(0) }]);
+            : [{ ...emptyQuestion(), routes: game.n || 4, durationSec: game.durationSec || 60, answer: sequence(game.n || 4) }]);
         }
       } catch (reason) {
         if (active) setError(nynorskError(reason, "Kunne ikkje opne spelet. Prøv igjen."));
@@ -70,51 +70,15 @@ export default function GameEditor() {
 
   function updateQuestion(index: number, patch: Partial<GameQuestion>) {
     setError("");
-    if (patch.routes !== undefined) {
-      setAnswerDrafts(current => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${index}:`))));
-    }
-    setAnswerErrors(current => {
-      const next = { ...current };
-      delete next[index];
-      return next;
-    });
     setQuestions(current => current.map((question, currentIndex) => {
       if (currentIndex !== index) return question;
       const updated = { ...question, ...patch };
       if (patch.routes !== undefined && patch.routes !== question.routes) {
         const answerLength = Number.isInteger(patch.routes) ? Math.max(0, Math.min(patch.routes, 99)) : 0;
-        updated.answer = Array(answerLength).fill(0);
+        updated.answer = sequence(answerLength);
       }
       return updated;
     }));
-  }
-
-  function answerDraftKey(questionIndex: number, slotIndex: number) {
-    return `${questionIndex}:${slotIndex}`;
-  }
-
-  function commitAnswer(questionIndex: number, slotIndex: number, question: GameQuestion) {
-    const key = answerDraftKey(questionIndex, slotIndex);
-    const raw = answerDrafts[key] ?? String(question.answer[slotIndex] || "");
-    const value = Number(raw);
-    let validationError = "";
-    if (raw && (!/^\d+$/.test(raw) || !Number.isInteger(value) || value < 1 || value > question.routes)) {
-      validationError = `Skriv inn eit heiltal frå 1 til ${question.routes}.`;
-    } else if (raw && question.answer.some((selected, selectedIndex) => selectedIndex !== slotIndex && selected === value)) {
-      validationError = "Det same talet kan ikkje brukast i to ruter.";
-    }
-
-    setAnswerErrors(current => ({ ...current, [questionIndex]: validationError }));
-    setAnswerDrafts(current => {
-      const next = { ...current };
-      delete next[key];
-      return next;
-    });
-    if (!validationError) {
-      const answer = [...question.answer];
-      answer[slotIndex] = raw ? value : 0;
-      updateQuestion(questionIndex, { answer });
-    }
   }
 
   async function saveGame(event: React.FormEvent) {
@@ -261,44 +225,12 @@ export default function GameEditor() {
               </div>
               <fieldset style={{ margin: "20px 0 0", padding: 0, border: 0 }}>
                 <legend style={{ fontWeight: 600, fontSize: 14 }}>Fasit, i rett rekkjefølgje</legend>
-                <p style={{ margin: "5px 0 10px", color: "#67756d", fontSize: 13 }}>Bruk kvart tal frå 1 til {question.routes} éin gong.</p>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-                  {Array.from({ length: Math.max(0, Math.min(question.routes, 99)) }, (_, slotIndex) => {
-                    const draftKey = answerDraftKey(index, slotIndex);
-                    return <label key={slotIndex} style={{ display: "grid", justifyItems: "center", fontSize: 12, fontWeight: 600 }}>Rute {slotIndex + 1}
-                      <input
-                        id={`answer-${index}-${slotIndex}`}
-                        aria-label={`Fasit for rute ${slotIndex + 1}`}
-                        style={{ boxSizing: "border-box", width: 60, height: 60, marginTop: 5, padding: 4, border: answerErrors[index] ? "1px solid #a8342c" : "1px solid #b9c3bc", borderRadius: 3, background: "#fff", color: "#202b27", fontSize: 24, textAlign: "center" }}
-                        type="text"
-                        value={answerDrafts[draftKey] ?? (question.answer[slotIndex] || "")}
-                        onFocus={() => setAnswerDrafts(current => current[draftKey] === undefined
-                          ? { ...current, [draftKey]: String(question.answer[slotIndex] || "") }
-                          : current)}
-                        onChange={event => {
-                          const raw = event.target.value;
-                          if (/^\d{0,3}$/.test(raw)) {
-                            setAnswerDrafts(current => ({ ...current, [draftKey]: raw }));
-                            setAnswerErrors(current => ({ ...current, [index]: "" }));
-                          }
-                        }}
-                        onBlur={() => commitAnswer(index, slotIndex, question)}
-                        onKeyDown={event => {
-                          if (event.key === "ArrowRight" && slotIndex < question.routes - 1) {
-                            event.preventDefault();
-                            document.getElementById(`answer-${index}-${slotIndex + 1}`)?.focus();
-                          } else if (event.key === "ArrowLeft" && slotIndex > 0) {
-                            event.preventDefault();
-                            document.getElementById(`answer-${index}-${slotIndex - 1}`)?.focus();
-                          }
-                        }}
-                        inputMode="numeric"
-                        autoComplete="off"
-                      />
-                    </label>;
-                  })}
-                </div>
-                {answerErrors[index] && <p role="alert" style={{ margin: "8px 0 0", color: "#a8342c", fontSize: 13 }}>{answerErrors[index]}</p>}
+                <p style={{ margin: "5px 0 10px", color: "#67756d", fontSize: 13 }}>Dra korta til rett rekkjefølgje.</p>
+                <NumberOrder
+                  label={`Fasit for spørsmål ${index + 1}`}
+                  values={question.answer}
+                  onChange={answer => updateQuestion(index, { answer })}
+                />
               </fieldset>
             </section>
           ))}

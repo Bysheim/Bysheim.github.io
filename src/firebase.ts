@@ -37,7 +37,7 @@ export type { User, DataSnapshot };
 
 // ===== Typar for spelet =====
 export type Phase = "lobby" | "active" | "ended";
-export type TaskStatus = "active" | "stopped";
+export type TaskStatus = "active" | "paused" | "stopped";
 export interface GameQuestion {
   text: string;
   routes: number;
@@ -59,6 +59,7 @@ export interface GameMeta {
   activeQuestionNo?: number;
   activeQuestionKey?: string;
   activeQuestionStatus?: TaskStatus;
+  pausedRemainingMs?: number;
   completedQuestions?: Record<string, boolean>;
   endsAt?: number;        // servertid i ms
   answer?: number[];      // HVIS: lesbar for alle
@@ -66,7 +67,6 @@ export interface GameMeta {
 export interface TaskResult {
   uid: string;
   name: string;
-  points: number;
   completedAt: number;
 }
 export interface GameHistoryEntry {

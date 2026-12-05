@@ -4,12 +4,14 @@ import { db, ref, get, set, onValue, onDisconnect, DataSnapshot, GameMeta, Playe
 import { lsGet, lsDel, nameKey, getDeviceId, useAuth } from "../util";
 import TaskPlay from "./TaskPlay";
 import InactiveGame from "./InactiveGame";
+import { rankTaskResults, rankPlayerTotals } from "../scoring";
 
 export default function Lobby() {
   const { handle } = useParams();
   const guestUser = useAuth();
   const [gameId, setGameId] = useState<string | null>(null);
   const [meta, setMeta] = useState<GameMeta | null>(null);
+  const [players, setPlayers] = useState<Record<string, PlayerEntry>>({});
   const [results, setResults] = useState<Record<string, Record<string, TaskResult>>>({});
   const [selectedQuestionNo, setSelectedQuestionNo] = useState<number | null>(null);
   const me = lsGet(`hg_${handle}_name`);
@@ -32,6 +34,11 @@ export default function Lobby() {
   useEffect(() => {
     if (!gameId) return;
     return onValue(ref(db, `games/${gameId}`), (s: DataSnapshot) => setMeta(s.val()));
+  }, [gameId]);
+
+  useEffect(() => {
+    if (!gameId) return;
+    return onValue(ref(db, `games/${gameId}/players`), (s: DataSnapshot) => setPlayers(s.val() || {}));
   }, [gameId]);
 
   useEffect(() => {
@@ -75,7 +82,11 @@ export default function Lobby() {
 
   const questions = meta.questions || [];
   const selectedQuestion = selectedQuestionNo ? questions[selectedQuestionNo - 1] : null;
-  const totalPoints = Object.values(results).reduce((total, taskResults) => total + (taskResults[myKey]?.points || 0), 0);
+  const playerKeys = Object.entries(players)
+    .filter(([, player]) => typeof player?.name === "string" && typeof player.device === "string")
+    .map(([key]) => key);
+  const totalStanding = rankPlayerTotals(playerKeys, results).find(player => player.key === myKey);
+  const totalPoints = totalStanding?.points || 0;
   const pageStyle: React.CSSProperties = { minHeight: "100vh", padding: 20, boxSizing: "border-box", background: "#f2f4ef", color: "#202b27", fontFamily: "system-ui, sans-serif" };
   const contentStyle: React.CSSProperties = { width: "min(100%, 760px)", margin: "0 auto" };
   const cardStyle: React.CSSProperties = { padding: 22, background: "#fff", borderRadius: 6, boxShadow: "0 6px 24px rgba(28,45,38,.08)" };
@@ -103,12 +114,17 @@ export default function Lobby() {
           <section style={cardStyle}>
             {meta.phase === "lobby" && <p style={{ marginTop: 0, color: "#637068" }}>Ventar på at verten startar spelet. Du kan opne oppgåvene, men ikkje sende inn svar enno.</p>}
             {meta.phase === "active" && meta.activeQuestionNo && meta.activeQuestionStatus === "active" && <p style={{ marginTop: 0, color: "#155b4c", fontWeight: 600 }}>Oppgåve {meta.activeQuestionNo} er aktiv no.</p>}
-            <p style={{ margin: "0 0 12px", color: "#155b4c", fontWeight: 700 }}>Totale poeng: {totalPoints}</p>
+            {meta.phase === "active" && meta.activeQuestionNo && meta.activeQuestionStatus === "paused" && <p style={{ marginTop: 0, color: "#8a6413", fontWeight: 600 }}>Oppgåve {meta.activeQuestionNo} er pausa.</p>}
+            <p style={{ margin: "0 0 12px", color: "#155b4c", fontWeight: 700 }}>
+              Totale poeng: {totalPoints} · Plassering: {totalStanding ? `${totalStanding.place}.` : "–"}
+            </p>
             <div style={{ display: "grid", gap: 0 }}>
               {questions.map((question, index) => {
                 const questionNo = index + 1;
                 const completed = Boolean(results[String(questionNo)]?.[myKey]);
+                const taskFinished = Boolean(meta.completedQuestions?.[String(questionNo)]);
                 const active = meta.phase === "active" && meta.activeQuestionNo === questionNo && meta.activeQuestionStatus === "active";
+                const standing = completed ? rankTaskResults(results[String(questionNo)] || {}).find(entry => entry.key === myKey) : undefined;
                 return (
                   <button key={questionNo} type="button" onClick={() => setSelectedQuestionNo(questionNo)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, width: "100%", padding: "16px 0", border: 0, borderTop: "1px solid #d6dbd5", background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" }}>
                     <span style={{ minWidth: 0 }}>
@@ -116,7 +132,7 @@ export default function Lobby() {
                       <span style={{ display: "block", marginTop: 4, color: "#637068", overflowWrap: "anywhere" }}>{question.text}</span>
                     </span>
                     <span style={{ flex: "0 0 auto", color: completed ? "#237044" : active ? "#155b4c" : "#68736c", fontSize: 13, fontWeight: 700 }}>
-                      {completed ? "Fullført" : active ? "Aktiv" : "Ikkje aktiv"}
+                      {completed ? `${standing?.place}. plass · ${standing?.points} poeng` : taskFinished ? "0 poeng" : active ? "Aktiv" : "Ikkje aktiv"}
                     </span>
                   </button>
                 );
