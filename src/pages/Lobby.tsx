@@ -1,19 +1,23 @@
-import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import { db, ref, get, set, onValue, onDisconnect, DataSnapshot, GameMeta, PlayerEntry, TaskResult } from "../firebase";
 import { lsGet, lsDel, nameKey, getDeviceId, useAuth } from "../util";
 import TaskPlay from "./TaskPlay";
 import InactiveGame from "./InactiveGame";
 import { rankTaskResults, rankPlayerTotals } from "../scoring";
+import LoadingScreen from "../components/LoadingScreen";
 
 export default function Lobby() {
   const { handle } = useParams();
+  const nav = useNavigate();
   const guestUser = useAuth();
   const [gameId, setGameId] = useState<string | null>(null);
   const [meta, setMeta] = useState<GameMeta | null>(null);
   const [players, setPlayers] = useState<Record<string, PlayerEntry>>({});
   const [results, setResults] = useState<Record<string, Record<string, TaskResult>>>({});
   const [selectedQuestionNo, setSelectedQuestionNo] = useState<number | null>(null);
+  const [transitioning, setTransitioning] = useState(false);
+  const redirectStartedRef = useRef(false);
   const me = lsGet(`hg_${handle}_name`);
   const myKey = me ? nameKey(me) : "";
   const device = getDeviceId();
@@ -22,9 +26,15 @@ export default function Lobby() {
     if (!handle) return;
     return onValue(ref(db, `handles/${handle}`), (s: DataSnapshot) => {
       const v = s.val();
+      if (!v && lsGet(`hg_${handle}_name`) && !redirectStartedRef.current) {
+        redirectStartedRef.current = true;
+        lsDel(`hg_${handle}_name`);
+        setTransitioning(true);
+        window.setTimeout(() => nav("/", { replace: true }), 220);
+      }
       setGameId(v ? v.gameId : "");
     });
-  }, [handle]);
+  }, [handle, nav]);
 
   useEffect(() => {
     if (gameId !== "") return;
@@ -61,22 +71,29 @@ export default function Lobby() {
     if (!gameId || !myKey) return;
     return onValue(ref(db, `games/${gameId}/players/${myKey}`), (s: DataSnapshot) => {
       const v = s.val();
-      if (!v || v.device !== device) {
+      if ((!v || v.device !== device) && !redirectStartedRef.current) {
+        redirectStartedRef.current = true;
         lsDel(`hg_${handle}_name`);
-        void get(ref(db, `games/${gameId}/phase`)).then(phaseSnapshot => {
-          window.location.replace(phaseSnapshot.val() === "ended" ? "/" : `/g/${handle}/join`);
-        });
+        setTransitioning(true);
+        void Promise.all([
+          get(ref(db, `games/${gameId}/phase`)),
+          get(ref(db, `handles/${handle}`))
+        ]).then(([phaseSnapshot, handleSnapshot]) => {
+          const destination = phaseSnapshot.val() === "ended" || !handleSnapshot.exists() ? "/" : `/g/${handle}/join`;
+          window.setTimeout(() => nav(destination, { replace: true }), 220);
+        }).catch(() => window.setTimeout(() => nav(`/g/${handle}/join`, { replace: true }), 220));
       }
     });
-  }, [gameId, myKey, handle, device]);
+  }, [gameId, myKey, handle, device, nav]);
 
-  if (gameId === null) return <p style={{ textAlign: "center" }}>…</p>;
+  if (transitioning) return <LoadingScreen />;
+  if (gameId === null) return <LoadingScreen />;
   if (!me) { window.location.replace(`/g/${handle}/join`); return null; }
   if (gameId === "") return <InactiveGame />;
-  if (!meta) return <p style={{ textAlign: "center" }}>Lastar spelet…</p>;
+  if (!meta) return <LoadingScreen />;
   if (meta.phase === "ended") return <InactiveGame />;
 
-  if (guestUser === undefined) return <p style={{ textAlign: "center" }}>Lastar spelaren…</p>;
+  if (guestUser === undefined) return <LoadingScreen />;
   if (!guestUser) return <p style={{ textAlign: "center" }}>Klarte ikkje å finne spelaren din. Gå inn i spelet på nytt.</p>;
   const playerUid = guestUser.uid;
 

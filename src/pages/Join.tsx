@@ -7,6 +7,7 @@ import InactiveGame from "./InactiveGame";
 // Merk: runTransaction er importert direkte under (modular API)
 import { runTransaction } from "firebase/database";
 import { signInAnonymously } from "firebase/auth";
+import LoadingScreen from "../components/LoadingScreen";
 
 export default function Join() {
   const { handle } = useParams();
@@ -80,9 +81,9 @@ export default function Join() {
   }
 
   const card: React.CSSProperties = { maxWidth: 400, margin: "40px auto", padding: 32, background: "#fff", borderRadius: 12, boxShadow: "0 4px 20px rgba(0,0,0,.08)", textAlign: "center", fontFamily: "system-ui" };
-  if (gameId === null) return <p style={{ textAlign: "center" }}>…</p>;
+  if (gameId === null) return <LoadingScreen />;
   if (gameId === "") return <InactiveGame />;
-  if (gamePhase === null) return <p style={{ textAlign: "center" }}>Lastar spelet…</p>;
+  if (gamePhase === null) return <LoadingScreen />;
   if (gamePhase !== "lobby" && gamePhase !== "active") return <InactiveGame />;
 
   return (

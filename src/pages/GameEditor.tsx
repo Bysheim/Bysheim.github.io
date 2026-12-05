@@ -6,6 +6,7 @@ import {
 import type { GameMeta, GameQuestion } from "../firebase";
 import { useAuth, randomHandle, nynorskError } from "../util";
 import NumberOrder from "../components/NumberOrder";
+import LoadingScreen from "../components/LoadingScreen";
 
 const sequence = (count: number) => Array.from({ length: count }, (_, index) => index + 1);
 const emptyQuestion = (): GameQuestion => ({ text: "", routes: 4, durationSec: 60, answer: sequence(4) });
@@ -167,7 +168,7 @@ export default function GameEditor() {
   const fieldLabel: React.CSSProperties = { display: "block", marginTop: 16, fontWeight: 600, fontSize: 14 };
   const primary: React.CSSProperties = { padding: "12px 18px", border: 0, borderRadius: 4, background: "#155b4c", color: "white", cursor: "pointer", fontSize: 16, fontWeight: 600 };
 
-  if (user === undefined || loading) return <p style={{ textAlign: "center" }}>…</p>;
+  if (user === undefined || loading) return <LoadingScreen />;
   if (!user) return null;
 
   return (

@@ -6,6 +6,7 @@ import { useAuth, qrUrl, nynorskError, useServerNow, randomHandle } from "../uti
 import Timer from "../components/Timer";
 import InactiveGame from "./InactiveGame";
 import { pointsByPlayer, rankTaskResults } from "../scoring";
+import LoadingScreen from "../components/LoadingScreen";
 
 export default function GameAdmin() {
   const { handle } = useParams();
@@ -20,6 +21,7 @@ export default function GameAdmin() {
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
+  const [transitioning, setTransitioning] = useState(false);
   const expiredTaskRef = useRef("");
 
   useEffect(() => {
@@ -56,16 +58,18 @@ export default function GameAdmin() {
     });
   }, [gameId, meta, now, user]);
 
-  async function runHostAction(action: () => Promise<void>, fallback: string) {
+  async function runHostAction(action: () => Promise<void>, fallback: string): Promise<boolean> {
     setActionError("");
     setBusy(true);
     try {
       await action();
+      return true;
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : "";
       setActionError(message.toLowerCase().includes("invalid token in path")
         ? fallback
         : nynorskError(reason, fallback));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -185,7 +189,8 @@ export default function GameAdmin() {
 
   async function endGame() {
     if (!gameId || !user || !meta) return;
-    await runHostAction(async () => {
+    setTransitioning(true);
+    const finished = await runHostAction(async () => {
       const oldHandle = handle || meta?.handle;
       if (!oldHandle || !meta) return;
       let nextHandle = randomHandle();
@@ -233,9 +238,11 @@ export default function GameAdmin() {
       await remove(ref(db, `games/${gameId}/playerUids`));
       nav("/");
     }, "Klarte ikkje å avslutte spelet.");
+    if (!finished) setTransitioning(false);
   }
 
-  if (user === undefined || gameId === null) return <p style={{ textAlign: "center" }}>Lastar spelet…</p>;
+  if (transitioning) return <LoadingScreen />;
+  if (user === undefined || gameId === null) return <LoadingScreen />;
   if (gameId === "") return <InactiveGame />;
   if (!user) return <Navigate to="/" replace />;
   if (meta && meta.ownerId !== user.uid) return <Navigate to="/" replace />;
@@ -265,7 +272,7 @@ export default function GameAdmin() {
   const panel: React.CSSProperties = { background: "#fff", borderRadius: 6, padding: 20, boxShadow: "0 6px 24px rgba(28,45,38,.07)" };
   const page: React.CSSProperties = { minHeight: "100vh", boxSizing: "border-box", padding: 24, background: "#f2f4ef", color: "#202b27", fontFamily: "system-ui, sans-serif" };
 
-  if (!meta) return <p style={{ textAlign: "center" }}>Lastar spelet…</p>;
+  if (!meta) return <LoadingScreen />;
   if (meta.phase === "ended") return <InactiveGame />;
   if (meta.phase === "lobby") return (
     <main style={{ ...page, maxWidth: 850, margin: "0 auto" }}>

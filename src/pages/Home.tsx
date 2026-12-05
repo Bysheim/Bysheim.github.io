@@ -9,6 +9,7 @@ import { nynorskError, useAuth } from "../util";
 import { registerWithUsername, signInWithUsername } from "../accounts";
 import SettingsPanel from "../components/SettingsPanel";
 import HistoryPanel from "../components/HistoryPanel";
+import LoadingScreen from "../components/LoadingScreen";
 
 interface OwnedGame {
   handle: string;
@@ -27,6 +28,7 @@ export default function Home() {
   const [err, setErr] = useState("");
   const [mode, setMode] = useState<"login" | "register">("login");
   const [games, setGames] = useState<Record<string, OwnedGame>>({});
+  const [gamesOwnerId, setGamesOwnerId] = useState<string | null>(null);
   const [profileName, setProfileName] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -41,9 +43,14 @@ export default function Home() {
   useEffect(() => {
     if (!user) {
       setGames({});
+      setGamesOwnerId(null);
       return;
     }
-    return onValue(ref(db, "games"), snapshot => setGames(snapshot.val() || {}));
+    setGamesOwnerId(null);
+    return onValue(ref(db, "games"), snapshot => {
+      setGames(snapshot.val() || {});
+      setGamesOwnerId(user.uid);
+    });
   }, [user]);
 
   useEffect(() => {
@@ -85,7 +92,7 @@ export default function Home() {
     }
   }
 
-  if (user === undefined) return <p>…</p>;
+  if (user === undefined || (user && gamesOwnerId !== user.uid)) return <LoadingScreen />;
 
   const pageStyle: React.CSSProperties = { minHeight: "100vh", background: "#f2f4ef", color: "#202b27", fontFamily: "system-ui, sans-serif" };
   const inputStyle: React.CSSProperties = { boxSizing: "border-box", width: "100%", padding: 12, marginTop: 6, border: "1px solid #b9c3bc", borderRadius: 4, fontSize: 16 };
