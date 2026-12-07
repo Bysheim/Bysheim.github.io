@@ -1,6 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countdownSeconds, visiblePlayerQuestion } from "../src/playerView.ts";
+import { countdownSeconds, finaleRevealDelay, playerGameEnded, visiblePlayerQuestion } from "../src/playerView.ts";
+
+test("finale reveals third, second and first before other places", () => {
+  assert.equal(finaleRevealDelay(3), 0);
+  assert.equal(finaleRevealDelay(2), 2500);
+  assert.equal(finaleRevealDelay(1), 5000);
+  assert.equal(finaleRevealDelay(4), 7500);
+});
+
+test("player exit distinguishes ending a game from removing a player", () => {
+  assert.equal(playerGameEnded({ phase: "active", handle: "old" }, "old", true), false);
+  assert.equal(playerGameEnded({ phase: "lobby", handle: "new" }, "old", true), true);
+  assert.equal(playerGameEnded({ phase: "active", handle: "old" }, "old", false), true);
+  assert.equal(playerGameEnded({ phase: "ended", handle: "old" }, "old", true), true);
+  assert.equal(playerGameEnded(null, "old", false), true);
+});
 
 test("shared countdown follows the server start time", () => {
   assert.equal(countdownSeconds(10000, 10000), 3);

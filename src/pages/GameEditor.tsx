@@ -33,7 +33,8 @@ function SortableQuestion({ id, index, disabled, children }: {
 
 export default function GameEditor() {
   const { handle } = useParams();
-  const user = useAuth();
+  const authUser = useAuth();
+  const user = authUser?.isAnonymous ? null : authUser;
   const nav = useNavigate();
   const [title, setTitle] = useState("");
   const [questions, setQuestions] = useState<EditorQuestion[]>([]);

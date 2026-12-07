@@ -1,16 +1,16 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  db, ref, get, set, update, push, onValue, remove
+  db, ref, update, onValue, remove
 } from "../firebase";
 import type { User } from "../firebase";
-import type { GameHistoryEntry, GameMeta, PlayerEntry, TaskResult } from "../firebase";
-import { nynorskError, randomHandle, useAuth } from "../util";
+import type { GameHistoryEntry } from "../firebase";
+import { nynorskError, useAuth } from "../util";
 import { registerWithUsername, signInWithUsername } from "../accounts";
 import SettingsPanel from "../components/SettingsPanel";
 import HistoryPanel from "../components/HistoryPanel";
 import LoadingScreen from "../components/LoadingScreen";
-import { pointsByPlayer } from "../scoring";
+import { endGame } from "../endGame";
 
 interface OwnedGame {
   handle: string;
@@ -21,7 +21,8 @@ interface OwnedGame {
 }
 
 export default function Home() {
-  const user = useAuth();
+  const authUser = useAuth();
+  const user = authUser?.isAnonymous ? null : authUser;
   const nav = useNavigate();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -98,64 +99,12 @@ export default function Home() {
     }
   }
 
-  async function endGame(id: string) {
+  async function finishGame(id: string) {
     if (!user || endingGame) return;
     setDeleteError("");
     setEndingGame(true);
     try {
-      const gameSnapshot = await get(ref(db, `games/${id}`));
-      const game = gameSnapshot.val() as GameMeta | null;
-      if (!game || game.ownerId !== user.uid || game.phase !== "active" || !game.handle) {
-        throw new Error("Spelet er ikkje aktivt lenger.");
-      }
-      const oldHandle = game.handle;
-      let nextHandle = randomHandle();
-      while ((await get(ref(db, `handles/${nextHandle}`))).exists()) nextHandle = randomHandle();
-
-      const [playersSnapshot, resultsSnapshot] = await Promise.all([
-        get(ref(db, `games/${id}/players`)),
-        get(ref(db, `games/${id}/taskResults`))
-      ]);
-      const currentPlayers = (playersSnapshot.val() || {}) as Record<string, PlayerEntry>;
-      const currentResults = (resultsSnapshot.val() || {}) as Record<string, Record<string, TaskResult>>;
-      const validPlayers = Object.entries(currentPlayers).filter(([, player]) => typeof player?.name === "string" && typeof player.device === "string");
-      const pointsByPlayerMap = pointsByPlayer(currentResults);
-      const scoreboard = validPlayers
-        .map(([playerKey, player]) => ({ name: player.name, score: pointsByPlayerMap.get(playerKey) || 0 }))
-        .sort((first, second) => second.score - first.score);
-      const historyId = game.historyId || push(ref(db, `profiles/${user.uid}/history`)).key;
-      if (!historyId) throw new Error("Klarte ikkje å lage historikk-ID.");
-      await set(ref(db, `profiles/${user.uid}/history/${historyId}`), {
-        title: game.title || `Spel ${oldHandle}`,
-        endedAt: Date.now(),
-        participantCount: validPlayers.length,
-        scoreboard
-      });
-
-      await update(ref(db, `games/${id}`), {
-        phase: "lobby",
-        handle: nextHandle,
-        historyId: null,
-        questionNo: 0,
-        activeQuestionNo: null,
-        activeQuestionKey: null,
-        activeQuestionAttempt: null,
-        countdown: null,
-        activeQuestionStatus: null,
-        activeQuestionType: null,
-        pausedRemainingMs: null,
-        endsAt: null,
-        answer: null,
-        completedQuestions: null,
-        taskResults: null,
-        buzzes: null,
-        finishes: null,
-        finishOrder: null
-      });
-      await set(ref(db, `handles/${nextHandle}`), { gameId: id, ownerId: user.uid });
-      await remove(ref(db, `handles/${oldHandle}`));
-      await remove(ref(db, `games/${id}/players`));
-      await remove(ref(db, `games/${id}/playerUids`));
+      await endGame(id, user.uid);
     } catch (reason) {
       setDeleteError(nynorskError(reason, "Klarte ikkje å avslutte spelet."));
     } finally {
@@ -224,7 +173,7 @@ export default function Home() {
                     </div>
                     <div style={{ display: "flex", gap: 8 }}>
                       <button type="button" onClick={() => nav(`/g/${game.handle}`)} style={{ ...primaryButton, padding: "9px 14px" }}>Opne</button>
-                      {game.phase === "active" && <button type="button" onClick={() => endGame(id)} style={{ padding: "9px 14px", border: "1px solid #a8342c", borderRadius: 4, background: "transparent", color: "#a8342c", cursor: "pointer" }}>Avslutt</button>}
+                      {game.phase === "active" && <button type="button" onClick={() => finishGame(id)} style={{ padding: "9px 14px", border: "1px solid #a8342c", borderRadius: 4, background: "transparent", color: "#a8342c", cursor: "pointer" }}>Avslutt</button>}
                       {game.phase !== "active" && <button type="button" onClick={() => nav(`/g/${game.handle}/edit`)} style={{ padding: "9px 14px", border: "1px solid #155b4c", borderRadius: 4, background: "transparent", color: "#155b4c", cursor: "pointer" }}>Rediger</button>}
                       {game.phase !== "active" && <button type="button" onClick={() => deleteGame(id, game)} style={{ padding: "9px 14px", border: "1px solid #a8342c", borderRadius: 4, background: "transparent", color: "#a8342c", cursor: "pointer" }}>Slett</button>}
                     </div>

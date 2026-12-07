@@ -5,15 +5,18 @@ import type { DataSnapshot, GameMeta, PlayerEntry, TaskResult } from "../firebas
 import { useAuth, qrUrl, nynorskError, useServerNow } from "../util";
 import Timer from "../components/Timer";
 import InactiveGame from "./InactiveGame";
-import { buzzerDecisionUpdates, completedQuestionResetUpdates, pointsByPlayer, questionResetUpdates, rankTaskResults } from "../scoring";
+import { buzzerDecisionUpdates, completedQuestionResetUpdates, pointsByPlayer, questionResetUpdates, rankPlayerTotals, rankTaskResults } from "../scoring";
 import LoadingScreen from "../components/LoadingScreen";
-import { countdownSeconds } from "../playerView";
-import { ArrowLeft, ArrowRight, Circle, Heart, QrCode, Snowflake, TreePine } from "lucide-react";
+import { endGame } from "../endGame";
+import { countdownSeconds, finaleRevealDelay } from "../playerView";
+import { calendarLayout } from "../calendarLayout";
+import { ArrowLeft, ArrowRight, Circle, Crown, Heart, QrCode, Snowflake, TreePine } from "lucide-react";
 
 export default function GameAdmin() {
   const { handle } = useParams();
   const nav = useNavigate();
-  const user = useAuth();
+  const authUser = useAuth();
+  const user = authUser?.isAnonymous ? null : authUser;
   const now = useServerNow();
   const [gameId, setGameId] = useState<string | null>(null);
   const [meta, setMeta] = useState<GameMeta | null>(null);
@@ -25,7 +28,11 @@ export default function GameAdmin() {
   const [doorTransition, setDoorTransition] = useState<"opening" | "closing" | null>(null);
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [endingGame, setEndingGame] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
+  const [calendarGrid, setCalendarGrid] = useState<HTMLDivElement | null>(null);
+  const [calendarWidth, setCalendarWidth] = useState(0);
+  const [calendarCompact, setCalendarCompact] = useState(false);
   const expiredTaskRef = useRef("");
   const transitionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startingCountdown = useRef(false);
@@ -33,6 +40,19 @@ export default function GameAdmin() {
   useEffect(() => () => {
     if (transitionTimer.current) clearTimeout(transitionTimer.current);
   }, []);
+
+  useEffect(() => {
+    if (!calendarGrid) return;
+    const measure = () => {
+      setCalendarWidth(calendarGrid.clientWidth);
+      setCalendarCompact(window.innerWidth <= 520);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(calendarGrid);
+    window.addEventListener("resize", measure);
+    measure();
+    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
+  }, [calendarGrid]);
 
   useEffect(() => {
     if (!handle) return;
@@ -281,6 +301,40 @@ export default function GameAdmin() {
     if (success) closeDoor();
   }
 
+  async function showFinale() {
+    if (!gameId || !meta || busy || doorTransition || meta.countdown || meta.activeQuestionStatus === "active" || meta.activeQuestionStatus === "paused") return;
+    const validPlayers = Object.entries(players).filter(([, player]) => typeof player?.name === "string" && typeof player.device === "string");
+    if (!validPlayers.length) return;
+    const names = new Map(validPlayers.map(([key, player]) => [key, player.name]));
+    const ranking = rankPlayerTotals(validPlayers.map(([key]) => key), taskResults);
+    await runHostAction(async () => {
+      await update(ref(db, `games/${gameId}`), {
+        finale: { startedAt: serverTimestamp(), players: Object.fromEntries(ranking.map(player => [player.key, { name: names.get(player.key), place: player.place, points: player.points }])) }
+      });
+    }, "Klarte ikkje å vise podiet.");
+  }
+
+  async function closeFinale() {
+    if (!gameId || busy) return;
+    await runHostAction(async () => {
+      await update(ref(db, `games/${gameId}`), { finale: null });
+    }, "Klarte ikkje å lukke podiet.");
+  }
+
+  async function finishGame() {
+    if (!gameId || !user || busy || endingGame) return;
+    if (!window.confirm("Er du sikker på at du vil avslutte spelet?")) return;
+    setActionError("");
+    setEndingGame(true);
+    try {
+      await endGame(gameId, user.uid);
+      nav("/", { replace: true });
+    } catch (reason) {
+      setActionError(nynorskError(reason, "Klarte ikkje å avslutte spelet."));
+      setEndingGame(false);
+    }
+  }
+
   function openDoor(questionNo: number) {
     if (!meta || doorTransition) return;
     setActionError("");
@@ -308,7 +362,7 @@ export default function GameAdmin() {
     }, 500);
   }
 
-  if (user === undefined || gameId === null) return <LoadingScreen />;
+  if (endingGame || user === undefined || gameId === null) return <LoadingScreen />;
   if (gameId === "") return <InactiveGame />;
   if (!user) return <Navigate to="/" replace />;
   if (meta && meta.ownerId !== user.uid) return <Navigate to="/" replace />;
@@ -321,6 +375,9 @@ export default function GameAdmin() {
     .map(player => ({ ...player, score: taskScores.get(player.key) || 0 }))
     .sort((a, b) => b.score - a.score);
   const questions = meta?.questions || [];
+  const calendarGap = calendarCompact ? 8 : 12;
+  const layout = calendarLayout(questions.length, calendarWidth, calendarCompact ? 80 : 110, calendarGap);
+  const calendarCellSize = calendarWidth > 0 ? Math.max(0, (calendarWidth - calendarGap * (layout.columns - 1)) / layout.columns) : 110;
   const selectedQuestion = selectedQuestionNo ? questions[selectedQuestionNo - 1] : null;
   const countdown = meta?.countdown && now !== null ? countdownSeconds(meta.countdown.startedAt, now) : null;
   const activeQuestion = meta?.activeQuestionNo === selectedQuestionNo && meta.activeQuestionStatus === "active";
@@ -374,7 +431,27 @@ export default function GameAdmin() {
 
   return (
     <main className="host-experience">
-      {hostView === "calendar" ? <div className={`calendar-screen${doorTransition === "opening" ? " calendar-screen--entering" : doorTransition === "closing" ? " calendar-screen--returning" : ""}`}>
+      {meta.finale ? <div className="host-stage finale-screen">
+        <div className="finale-content">
+          <p className="stage-eyebrow">Høveleg Gissing</p>
+          <h1>Podiet</h1>
+          <div className="finale-podium">
+            {[2, 1, 3].map(place => {
+              const winners = Object.entries(meta.finale!.players || {}).filter(([, player]) => player.place === place);
+              const revealed = now !== null && now >= meta.finale!.startedAt + finaleRevealDelay(place);
+              return <div key={place} className={`podium-place podium-place--${place}`}>
+                <div className="podium-winners">{revealed && winners.map(([key, player]) => <div key={key} className="podium-winner">{place === 1 && <Crown className="podium-crown" size={28} aria-hidden="true" />}<strong>{player.name}</strong><span>{player.points} poeng</span></div>)}</div>
+                <div className="podium-step"><span>{place}</span></div>
+              </div>;
+            })}
+          </div>
+          {actionError && <p role="alert" className="host-error">{actionError}</p>}
+          <div className="host-actions">
+            <button type="button" className="host-light-button" onClick={closeFinale} disabled={busy}><ArrowLeft size={18} aria-hidden="true" /> Tilbake</button>
+            <button type="button" className="host-danger" onClick={finishGame} disabled={busy}>Avslutt spel</button>
+          </div>
+        </div>
+      </div> : hostView === "calendar" ? <div className={`calendar-screen${doorTransition === "opening" ? " calendar-screen--entering" : doorTransition === "closing" ? " calendar-screen--returning" : ""}`}>
         <header className="calendar-header">
           <button type="button" className="host-text-button" onClick={() => nav("/")}><ArrowLeft size={18} aria-hidden="true" /> Spela mine</button>
         </header>
@@ -387,7 +464,7 @@ export default function GameAdmin() {
           <p className="calendar-count">{Object.keys(meta.completedQuestions || {}).length} av {questions.length} oppgåver</p>
           <div className="calendar-layout">
           <div className="calendar-main">
-          <div className="calendar-grid">
+          <div ref={setCalendarGrid} className="calendar-grid" style={{ gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`, gridAutoRows: calendarCellSize }}>
             {questions.map((_, index) => {
               const questionNo = index + 1;
               const completed = Boolean(meta.completedQuestions?.[String(questionNo)]);
@@ -395,7 +472,7 @@ export default function GameAdmin() {
               const isClosing = doorTransition === "closing" && selectedQuestionNo === questionNo && !completed;
               const otherActive = Boolean(meta.activeQuestionNo && meta.activeQuestionNo !== questionNo && (meta.activeQuestionStatus === "active" || meta.activeQuestionStatus === "paused"));
               const decorations = [<span className="calendar-bauble"><Circle size={32} /></span>, <TreePine size={32} />, <Heart size={32} />, <Snowflake size={32} />];
-              return <button key={questionNo} type="button" className={`calendar-door${completed ? " calendar-door--completed" : ""}${isOpening ? " calendar-door--opening" : ""}${isClosing ? " calendar-door--closing" : ""}`} onClick={() => openDoor(questionNo)} disabled={Boolean(doorTransition) || (otherActive && !completed)} aria-label={`Oppgåve ${questionNo}, ${completed ? "fullført" : "ikkje fullført"}`}>
+              return <button key={questionNo} type="button" className={`calendar-door${completed ? " calendar-door--completed" : ""}${isOpening ? " calendar-door--opening" : ""}${isClosing ? " calendar-door--closing" : ""}`} style={{ gridColumn: `span ${layout.spans[index]}` }} onClick={() => openDoor(questionNo)} disabled={Boolean(doorTransition) || (otherActive && !completed)} aria-label={`Oppgåve ${questionNo}, ${completed ? "fullført" : "ikkje fullført"}`}>
                 <span className="calendar-door-inside" aria-hidden="true">{completed ? decorations[index % decorations.length] : "✦"}</span>
                 <span className="calendar-door-front"><span className="calendar-door-number">{questionNo}</span></span>
               </button>;
@@ -404,11 +481,14 @@ export default function GameAdmin() {
           {questions.length === 0 && <p>Spelet har ingen oppgåver.</p>}
           {questions.length > 0 && questions.every((_, index) => meta.completedQuestions?.[String(index + 1)]) && <p className="calendar-finished">Alle oppgåvene er fullførte.</p>}
           </div>
-          <aside className="calendar-scoreboard santa-list" aria-labelledby="calendar-score-title">
+          <div className="calendar-score-column"><aside className="calendar-scoreboard santa-list" aria-labelledby="calendar-score-title">
             <h2 id="calendar-score-title">Snille born</h2>
             {scoreboard.map((player, index) => <div key={player.key} className="calendar-score-row"><span><b className="santa-list-rank">{index + 1}.</b> {player.name}</span><strong>{player.score}</strong></div>)}
             {scoreboard.length === 0 && <p className="santa-list-empty">Lista er tom enno.</p>}
           </aside>
+          <button type="button" className="host-white-button finale-open" onClick={showFinale} disabled={busy || Boolean(doorTransition) || !playerList.length || Boolean(meta.countdown) || meta.activeQuestionStatus === "active" || meta.activeQuestionStatus === "paused"}>Vis podiet</button>
+          {actionError && <p role="alert" className="calendar-error">{actionError}</p>}
+          </div>
           </div>
         </div>
       </div> : selectedQuestion && selectedQuestionNo ? <div className={`host-stage host-stage--${hostView}${doorTransition === "closing" ? " host-stage--leaving" : ""}`}>
