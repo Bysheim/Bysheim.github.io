@@ -7,22 +7,24 @@ import type { GameMeta, GameQuestion } from "../firebase";
 import { useAuth, randomHandle, nynorskError } from "../util";
 import NumberOrder from "../components/NumberOrder";
 import LoadingScreen from "../components/LoadingScreen";
+import { ImagePlus } from "lucide-react";
 
 const sequence = (count: number) => Array.from({ length: count }, (_, index) => index + 1);
-const emptyQuestion = (): GameQuestion => ({ text: "", routes: 4, durationSec: 60, answer: sequence(4) });
+type EditorQuestion = GameQuestion & { image?: string };
+const emptyQuestion = (): EditorQuestion => ({ text: "", routes: 4, durationSec: 60, answer: sequence(4) });
 
 export default function GameEditor() {
   const { handle } = useParams();
   const user = useAuth();
   const nav = useNavigate();
   const [title, setTitle] = useState("");
-  const [questions, setQuestions] = useState<GameQuestion[]>([emptyQuestion()]);
+  const [questions, setQuestions] = useState<EditorQuestion[]>([]);
   const [gameId, setGameId] = useState("");
   const [originalMeta, setOriginalMeta] = useState<GameMeta | null>(null);
   const [loading, setLoading] = useState(Boolean(handle));
   const [saving, setSaving] = useState(false);
+  const [readingImage, setReadingImage] = useState(false);
   const [error, setError] = useState("");
-  const [choosingType, setChoosingType] = useState(false);
 
   useEffect(() => {
     if (user === undefined) return;
@@ -49,13 +51,16 @@ export default function GameEditor() {
           nav("/", { replace: true });
           return;
         }
+        const imagesSnapshot = await get(ref(db, `hostQuestionImages/${currentUserId}/${id}`));
+        const images = (imagesSnapshot.val() || {}) as Record<string, string>;
         if (active) {
           setGameId(id);
           setOriginalMeta(game);
           setTitle(game.title || "");
           setQuestions(game.questions?.length
-            ? game.questions.map(question => ({
+            ? game.questions.map((question, index) => ({
               ...question,
+              image: images[String(index)],
               answer: Array.from({ length: question.routes }, (_, slotIndex) => Array.isArray(question.answer) ? question.answer[slotIndex] || slotIndex + 1 : slotIndex + 1)
             }))
             : [{ ...emptyQuestion(), routes: game.n || 4, durationSec: game.durationSec || 60, answer: sequence(game.n || 4) }]);
@@ -70,7 +75,7 @@ export default function GameEditor() {
     return () => { active = false; };
   }, [handle, user, nav]);
 
-  function updateQuestion(index: number, patch: Partial<GameQuestion>) {
+  function updateQuestion(index: number, patch: Partial<EditorQuestion>) {
     setError("");
     setQuestions(current => current.map((question, currentIndex) => {
       if (currentIndex !== index) return question;
@@ -83,11 +88,44 @@ export default function GameEditor() {
     }));
   }
 
+  async function selectImage(index: number, file: File | undefined) {
+    if (!file) return;
+    if (!file.type.startsWith("image/") || file.size > 20 * 1024 * 1024) {
+      setError("Vel ei biletfil på maks 20 MB.");
+      return;
+    }
+    setReadingImage(true);
+    setError("");
+    try {
+      const bitmap = await createImageBitmap(file);
+      try {
+        const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Kunne ikkje handsame biletet.");
+        context.fillStyle = "#fff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        updateQuestion(index, { image: canvas.toDataURL("image/jpeg", 0.85) });
+      } finally {
+        bitmap.close();
+      }
+    } catch {
+      setError("Kunne ikkje opne biletet. Prøv ei anna biletfil.");
+    } finally {
+      setReadingImage(false);
+    }
+  }
+
   async function saveGame(event: React.FormEvent) {
     event.preventDefault();
+    if (saving || readingImage || (handle && !originalMeta)) return;
     setError("");
     const cleanTitle = title.trim();
-    const cleanQuestions = questions.map(question => ({ ...question, text: question.text.trim(), answer: [...question.answer] }));
+    const cleanQuestions = questions.map(({ image: _image, ...question }) => ({ ...question, text: question.text.trim(), answer: [...question.answer] }));
+    const images = Object.fromEntries(questions.flatMap((question, index) => question.image ? [[String(index), question.image]] : []));
     if (!cleanTitle) {
       setError("Skriv inn eit namn på spelet.");
       return;
@@ -119,22 +157,16 @@ export default function GameEditor() {
     setSaving(true);
     try {
       if (handle && gameId && originalMeta) {
-        await update(ref(db, `games/${gameId}`), {
-          title: cleanTitle,
-          questions: cleanQuestions,
-          n: cleanQuestions[0].routes,
-          durationSec: cleanQuestions[0].durationSec,
-          ...(originalMeta.phase === "ended" ? {
-            phase: "lobby",
-            questionNo: 0,
-            activeQuestionNo: null,
-            activeQuestionKey: null,
-            activeQuestionStatus: null,
-            endsAt: null,
-            answer: null,
-            completedQuestions: null,
-            taskResults: null
-          } : {})
+        await update(ref(db), {
+          [`hostQuestionImages/${user!.uid}/${gameId}`]: Object.keys(images).length ? images : null,
+          [`games/${gameId}/title`]: cleanTitle,
+          [`games/${gameId}/questions`]: cleanQuestions,
+          [`games/${gameId}/n`]: cleanQuestions[0].routes,
+          [`games/${gameId}/durationSec`]: cleanQuestions[0].durationSec,
+          ...(originalMeta.phase === "ended" ? Object.fromEntries(Object.entries({
+            phase: "lobby", questionNo: 0, activeQuestionNo: null, activeQuestionKey: null,
+            activeQuestionStatus: null, endsAt: null, answer: null, completedQuestions: null, taskResults: null
+          }).map(([key, value]) => [`games/${gameId}/${key}`, value])) : {})
         });
         nav("/");
         return;
@@ -143,7 +175,10 @@ export default function GameEditor() {
       let candidate = randomHandle();
       while ((await get(ref(db, `handles/${candidate}`))).exists()) candidate = randomHandle();
       const newRef = push(ref(db, "games"));
-      await set(newRef, {
+      if (!newRef.key) throw new Error("Kunne ikkje lage ein spel-ID.");
+      await update(ref(db), {
+        [`hostQuestionImages/${user!.uid}/${newRef.key}`]: Object.keys(images).length ? images : null,
+        [`games/${newRef.key}`]: {
         handle: candidate,
         ownerId: user!.uid,
         title: cleanTitle,
@@ -153,6 +188,7 @@ export default function GameEditor() {
         createdAt: serverTimestamp(),
         phase: "lobby",
         questionNo: 0
+        }
       });
       await set(ref(db, `handles/${candidate}`), { gameId: newRef.key, ownerId: user!.uid });
       nav("/");
@@ -188,27 +224,26 @@ export default function GameEditor() {
               <h2 style={{ margin: 0, fontSize: 20 }}>Spørsmål</h2>
               <p style={{ margin: "4px 0 0", color: "#67756d", fontSize: 14 }}>{questions.length} spørsmål</p>
             </div>
-            <button type="button" onClick={() => setChoosingType(true)} style={{ padding: "9px 12px", border: "1px solid #155b4c", borderRadius: 4, background: "transparent", color: "#155b4c", cursor: "pointer" }}>Legg til spørsmål</button>
           </div>
-
-          {choosingType && <div role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setChoosingType(false); }} style={{ position: "fixed", inset: 0, zIndex: 5, display: "grid", placeItems: "center", padding: 16, background: "rgba(18,30,26,.48)" }}>
-            <section role="dialog" aria-modal="true" aria-labelledby="question-type-title" style={{ width: "min(100%, 400px)", padding: 24, borderRadius: 6, background: "white" }}>
-              <h2 id="question-type-title" style={{ margin: "0 0 16px" }}>Vel spørsmålstype</h2>
-              <div style={{ display: "grid", gap: 10 }}>
-                <button type="button" style={primary} onClick={() => { setQuestions(current => [...current, emptyQuestion()]); setChoosingType(false); }}>Talrekkjefølgje</button>
-                <button type="button" style={{ ...primary, background: "#a8342c" }} onClick={() => { setQuestions(current => [...current, { ...emptyQuestion(), type: "buzzer" }]); setChoosingType(false); }}>Trykknapp</button>
-                <button type="button" onClick={() => setChoosingType(false)} style={{ padding: 10, border: "1px solid #aeb9b0", background: "white", borderRadius: 4, cursor: "pointer" }}>Avbryt</button>
-              </div>
-            </section>
-          </div>}
 
           {questions.map((question, index) => (
             <section key={index} style={{ marginTop: 16, padding: "18px 0 22px", borderBottom: "1px solid #cbd2ca" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
                 <h3 style={{ margin: 0, fontSize: 17 }}>Spørsmål {index + 1}</h3>
-                {questions.length > 1 && <button type="button" onClick={() => setQuestions(current => current.filter((_, currentIndex) => currentIndex !== index))} aria-label={`Fjern spørsmål ${index + 1}`} style={{ border: 0, background: "transparent", color: "#a8342c", cursor: "pointer" }}>Fjern</button>}
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <button type="button" disabled={readingImage} onClick={() => setQuestions(current => current.filter((_, currentIndex) => currentIndex !== index))} aria-label={`Fjern spørsmål ${index + 1}`} style={{ border: 0, background: "transparent", color: "#a8342c", cursor: "pointer" }}>Fjern</button>
+                </div>
               </div>
               <p style={{ margin: "6px 0 0", color: "#67756d", fontSize: 13 }}>{question.type === "buzzer" ? "Trykknapp" : "Talrekkjefølgje"}</p>
+              <div style={{ marginTop: 16 }}>
+                <h4 style={{ margin: "0 0 6px", fontSize: 14, fontWeight: 600 }}>Bilete</h4>
+                {question.image ? <button type="button" disabled={readingImage} aria-label={`Fjern bilete frå spørsmål ${index + 1}`} title="Fjern bilete" onClick={() => { if (window.confirm("Er du sikker på at du vil fjerne biletet?")) updateQuestion(index, { image: undefined }); }} style={{ display: "block", width: "min(100%, 200px)", padding: 0, border: 0, background: "transparent", cursor: "pointer" }}>
+                  <img src={question.image} alt={`Bilete til spørsmål ${index + 1}`} style={{ display: "block", width: "100%", aspectRatio: "1", objectFit: "contain", background: "#f2f4ef" }} />
+                </button> : <label className="question-image-picker" title="Legg til bilete">
+                  <ImagePlus size={19} aria-hidden="true" />
+                  <input type="file" accept="image/*" aria-label={`Legg til bilete for spørsmål ${index + 1}`} disabled={readingImage} onChange={event => { void selectImage(index, event.target.files?.[0]); event.target.value = ""; }} />
+                </label>}
+              </div>
               <label htmlFor={`question-${index}`} style={fieldLabel}>Spørsmålstekst</label>
               <textarea id={`question-${index}`} style={{ ...input, minHeight: 92, resize: "vertical" }} value={question.text} onChange={event => updateQuestion(index, { text: event.target.value })} maxLength={500} />
               {question.type !== "buzzer" && <>
@@ -252,9 +287,14 @@ export default function GameEditor() {
             </section>
           ))}
 
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 10, marginTop: 20 }}>
+            <button type="button" style={primary} onClick={() => setQuestions(current => [...current, emptyQuestion()])}>Ny talrekkjefølgje</button>
+            <button type="button" style={{ ...primary, background: "#a8342c" }} onClick={() => setQuestions(current => [...current, { ...emptyQuestion(), type: "buzzer" }])}>Ny trykknapp</button>
+          </div>
+
           {error && <p role="alert" style={{ color: "#a8342c" }}>{error}</p>}
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 24 }}>
-            <button type="submit" style={primary} disabled={saving || originalMeta?.phase === "active"}>{saving ? "Lagrar…" : handle ? "Lagre endringar" : "Opprett spel"}</button>
+            <button type="submit" style={primary} disabled={!questions.length || saving || readingImage || Boolean(handle && !originalMeta) || originalMeta?.phase === "active"}>{saving ? "Lagrar…" : handle ? "Lagre endringar" : "Opprett spel"}</button>
             <button type="button" onClick={() => nav("/")} style={{ padding: "12px 18px", border: "1px solid #aeb9b0", borderRadius: 4, background: "transparent", cursor: "pointer" }}>Avbryt</button>
           </div>
         </form>

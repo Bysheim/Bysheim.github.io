@@ -84,11 +84,15 @@ export default function Home() {
   }
 
   async function deleteGame(id: string, game: OwnedGame) {
+    if (!user) return;
     if (!window.confirm(`Vil du sletta «${game.title || game.handle}»? Dette kan ikkje angrast.`)) return;
     setDeleteError("");
     try {
-      await remove(ref(db, `handles/${game.handle}`));
-      await remove(ref(db, `games/${id}`));
+      await update(ref(db), {
+        [`hostQuestionImages/${user.uid}/${id}`]: null,
+        [`handles/${game.handle}`]: null,
+        [`games/${id}`]: null
+      });
     } catch {
       setDeleteError("Spelet kunne ikkje slettast. Prøv igjen.");
     }

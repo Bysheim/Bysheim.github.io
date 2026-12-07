@@ -22,6 +22,12 @@
         ".validate": "!newData.exists() || (newData.hasChildren(['username', 'usernameKey']) && newData.child('username').isString() && newData.child('usernameKey').isString())"
       }
     },
+    "hostQuestionImages": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid"
+      }
+    },
     "games": {
       ".read": true,
       "$game": {

@@ -16,6 +16,7 @@ export default function GameAdmin() {
   const now = useServerNow();
   const [gameId, setGameId] = useState<string | null>(null);
   const [meta, setMeta] = useState<GameMeta | null>(null);
+  const [questionImages, setQuestionImages] = useState<Record<string, string>>({});
   const [players, setPlayers] = useState<Record<string, PlayerEntry>>({});
   const [taskResults, setTaskResults] = useState<Record<string, Record<string, TaskResult>>>({});
   const [selectedQuestionNo, setSelectedQuestionNo] = useState<number | null>(null);
@@ -38,6 +39,13 @@ export default function GameAdmin() {
     const resultsListener = onValue(ref(db, `games/${gameId}/taskResults`), snapshot => setTaskResults(snapshot.val() || {}));
     return () => { gameListener(); playersListener(); resultsListener(); };
   }, [gameId]);
+
+  useEffect(() => {
+    if (!gameId || !user) return;
+    return onValue(ref(db, `hostQuestionImages/${user.uid}/${gameId}`), snapshot => setQuestionImages(snapshot.val() || {}), () => {
+      setActionError("Klarte ikkje å laste bileta til oppgåvene.");
+    });
+  }, [gameId, user]);
 
   useEffect(() => {
     if (now === null || !user || !gameId || !meta || meta.phase !== "active"
@@ -300,6 +308,8 @@ export default function GameAdmin() {
             <button type="button" style={secondary} onClick={() => setSelectedQuestionNo(null)}>Lukk</button>
           </div>
           <h1 id="task-dialog-title" style={{ margin: "18px 0 24px", fontSize: 32, lineHeight: 1.2 }}>{selectedQuestion.text}</h1>
+
+          {questionImages[String(selectedQuestionNo - 1)] && <img src={questionImages[String(selectedQuestionNo - 1)]} alt={`Bilete til oppgåve ${selectedQuestionNo}`} style={{ display: "block", width: "min(100%, 420px, 55vh)", aspectRatio: "1", objectFit: "contain", margin: "0 auto 24px", background: "#f2f4ef" }} />}
 
           {selectedQuestion.type === "buzzer" ? <>
             {activeQuestion ? <>
