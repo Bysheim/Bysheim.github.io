@@ -60,18 +60,21 @@ export function totalPointsForPlayer(results: Record<string, Record<string, Task
   }, 0);
 }
 
-export function pointsByPlayer(results: Record<string, Record<string, TaskResult>>) {
+export function pointsByPlayer(results: Record<string, Record<string, TaskResult>>, adjustments: Record<string, number> = {}) {
   const totals = new Map<string, number>();
   Object.values(results).forEach(taskResults => {
     rankTaskResults(taskResults).forEach(({ key, points }) => {
       totals.set(key, (totals.get(key) || 0) + points);
     });
   });
+  Object.entries(adjustments).forEach(([key, points]) => {
+    if (typeof points === "number" && Number.isFinite(points)) totals.set(key, (totals.get(key) || 0) + points);
+  });
   return totals;
 }
 
-export function rankPlayerTotals(playerKeys: string[], results: Record<string, Record<string, TaskResult>>) {
-  const totals = pointsByPlayer(results);
+export function rankPlayerTotals(playerKeys: string[], results: Record<string, Record<string, TaskResult>>, adjustments: Record<string, number> = {}) {
+  const totals = pointsByPlayer(results, adjustments);
   const ranked = playerKeys
     .map(key => ({ key, points: totals.get(key) || 0 }))
     .sort((a, b) => b.points - a.points || a.key.localeCompare(b.key));

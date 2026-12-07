@@ -108,7 +108,7 @@ export default function Lobby() {
   const playerKeys = Object.entries(players)
     .filter(([, player]) => typeof player?.name === "string" && typeof player.device === "string")
     .map(([key]) => key);
-  const totalStanding = rankPlayerTotals(playerKeys, results).find(player => player.key === myKey);
+  const totalStanding = rankPlayerTotals(playerKeys, results, meta.scoreAdjustments).find(player => player.key === myKey);
   const totalPoints = totalStanding?.points || 0;
   const finalePlayer = meta.finale?.players?.[myKey];
   const finaleRevealed = finalePlayer && meta.finale && now !== null && now >= meta.finale.startedAt + finaleRevealDelay(finalePlayer.place);

@@ -28,6 +28,14 @@ test("ordering questions retain their placement scores", () => {
   assert.deepEqual(rankTaskResults(results).map(entry => [entry.key, entry.points]), [["first", 10], ["second", 7]]);
 });
 
+test("manual adjustments affect total scores and rankings without changing task results", () => {
+  const results = { "1": { first: { uid: "one", name: "One", completedAt: 100 }, second: { uid: "two", name: "Two", completedAt: 200 } } };
+  const adjustments = { first: -5, second: 2, third: -1 };
+  assert.deepEqual([...pointsByPlayer(results, adjustments)], [["first", 5], ["second", 9], ["third", -1]]);
+  assert.deepEqual(rankPlayerTotals(["first", "second", "third"], results, adjustments).map(({ key, points, place }) => [key, points, place]), [["second", 9, 1], ["first", 5, 2], ["third", -1, 3]]);
+  assert.deepEqual(rankTaskResults(results["1"]).map(result => result.points), [10, 7]);
+});
+
 test("buzzer results preserve positive, negative and zero scores", () => {
   const results = {
     order: { first: { uid: "one", name: "One", completedAt: 100 } },

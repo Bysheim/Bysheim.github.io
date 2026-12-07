@@ -100,6 +100,9 @@ section[role="dialog"] h1, section[role="dialog"] h2 { overflow-wrap: anywhere; 
 .calendar-score-row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid rgba(98, 109, 88, .25); }
 .calendar-score-row span { min-width: 0; overflow-wrap: anywhere; }
 .calendar-score-row strong { flex: 0 0 auto; }
+.score-adjust-controls { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; }
+.score-adjust-controls strong { min-width: 24px; text-align: center; }
+.score-adjust-controls button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: #155b4c; cursor: pointer; }
 .calendar-score-row, .host-score-row { font: 700 23px/1.15 "Caveat", cursive; }
 .santa-list-rank { color: #a33a3d; }
 .santa-list-empty { color: #6b715e; font-size: 14px; }
@@ -151,6 +154,7 @@ section[role="dialog"] h1, section[role="dialog"] h2 { overflow-wrap: anywhere; 
 .host-countdown--starting { font-size: 30px; }
 .host-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; }
 .host-stage-content { width: min(100%, 700px); margin: 0 auto; text-align: center; }
+.task-music-toggle { min-width: 44px; padding: 10px; }
 .host-stage-content .stage-eyebrow { color: #e6c982; }
 .host-task-title { margin: 14px 0 24px; font-size: 36px; line-height: 1.2; overflow-wrap: anywhere; }
 .host-task-image { display: block; height: 200px; width: auto; max-width: 100%; object-fit: contain; margin: 0 auto 24px; }

@@ -20,7 +20,7 @@ export async function endGame(gameId: string, userId: string) {
   const currentPlayers = (playersSnapshot.val() || {}) as Record<string, PlayerEntry>;
   const currentResults = (resultsSnapshot.val() || {}) as Record<string, Record<string, TaskResult>>;
   const validPlayers = Object.entries(currentPlayers).filter(([, player]) => typeof player?.name === "string" && typeof player.device === "string");
-  const pointsByPlayerMap = pointsByPlayer(currentResults);
+  const pointsByPlayerMap = pointsByPlayer(currentResults, game.scoreAdjustments);
   const scoreboard = validPlayers
     .map(([playerKey, player]) => ({ name: player.name, score: pointsByPlayerMap.get(playerKey) || 0 }))
     .sort((first, second) => second.score - first.score);
@@ -38,7 +38,7 @@ export async function endGame(gameId: string, userId: string) {
     activeQuestionNo: null, activeQuestionKey: null, activeQuestionAttempt: null,
     countdown: null, finale: null, activeQuestionStatus: null, activeQuestionType: null,
     pausedRemainingMs: null, endsAt: null, answer: null, completedQuestions: null,
-    taskResults: null, buzzes: null, finishes: null, finishOrder: null
+    taskResults: null, scoreAdjustments: null, buzzes: null, finishes: null, finishOrder: null
   });
   await set(ref(db, `handles/${nextHandle}`), { gameId, ownerId: userId });
   await remove(ref(db, `handles/${oldHandle}`));

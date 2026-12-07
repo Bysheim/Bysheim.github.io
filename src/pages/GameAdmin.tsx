@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, Navigate } from "react-router-dom";
 import { db, ref, update, remove, onValue, push, serverTimestamp } from "../firebase";
+import { increment } from "firebase/database";
 import type { DataSnapshot, GameMeta, PlayerEntry, TaskResult } from "../firebase";
 import { useAuth, qrUrl, nynorskError, useServerNow } from "../util";
 import Timer from "../components/Timer";
@@ -10,8 +11,11 @@ import LoadingScreen from "../components/LoadingScreen";
 import { endGame } from "../endGame";
 import { countdownSeconds, finaleRevealDelay } from "../playerView";
 import { remainingFanfare } from "../fanfare";
+import { playCountdownGong } from "../countdownGong";
+import { newCompletionKeys, playCompletionChime } from "../completionSound";
+import { shouldPlayTaskMusic, startTaskMusic } from "../taskMusic";
 import { calendarLayout } from "../calendarLayout";
-import { ArrowLeft, ArrowRight, Circle, Crown, Heart, QrCode, Snowflake, TreePine } from "lucide-react";
+import { ArrowLeft, ArrowRight, Circle, Crown, Heart, Minus, Plus, QrCode, Snowflake, TreePine, Volume2, VolumeX } from "lucide-react";
 
 function playDoorChime() {
   try {
@@ -51,6 +55,8 @@ export default function GameAdmin() {
   const [questionImages, setQuestionImages] = useState<Record<string, string>>({});
   const [playerSounds, setPlayerSounds] = useState<Record<string, string>>({});
   const [soundBlocked, setSoundBlocked] = useState(false);
+  const [musicEnabled, setMusicEnabled] = useState(true);
+  const [musicReady, setMusicReady] = useState(false);
   const [players, setPlayers] = useState<Record<string, PlayerEntry>>({});
   const [taskResults, setTaskResults] = useState<Record<string, Record<string, TaskResult>>>({});
   const [selectedQuestionNo, setSelectedQuestionNo] = useState<number | null>(null);
@@ -68,13 +74,91 @@ export default function GameAdmin() {
   const startingCountdown = useRef(false);
   const lastBuzzSound = useRef("");
   const buzzAudio = useRef<HTMLAudioElement | null>(null);
+  const musicContext = useRef<AudioContext | null>(null);
+  const countdownContext = useRef<AudioContext | null>(null);
+  const lastCountdownGong = useRef("");
   const fanfareContext = useRef<AudioContext | null>(null);
   const playedFinale = useRef<number | null>(null);
 
   useEffect(() => () => {
     if (transitionTimer.current) clearTimeout(transitionTimer.current);
     if (fanfareContext.current) void fanfareContext.current.close().catch(() => undefined);
+    if (countdownContext.current) void countdownContext.current.close().catch(() => undefined);
+    if (musicContext.current) {
+      musicContext.current.onstatechange = null;
+      void musicContext.current.close().catch(() => undefined);
+      musicContext.current = null;
+    }
   }, []);
+
+  function prepareCountdownSound() {
+    try {
+      const AudioContextClass = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioContextClass) return;
+      if (countdownContext.current && countdownContext.current.state !== "closed") void countdownContext.current.close().catch(() => undefined);
+      const context = new AudioContextClass();
+      countdownContext.current = context;
+      if (context.state === "suspended") void context.resume().catch(() => undefined);
+    } catch {
+      countdownContext.current = null;
+    }
+  }
+
+  useEffect(() => {
+    if (hostView !== "countdown") return;
+    return () => {
+      if (countdownContext.current) void countdownContext.current.close().catch(() => undefined);
+      countdownContext.current = null;
+      lastCountdownGong.current = "";
+    };
+  }, [hostView]);
+
+  useEffect(() => {
+    if (hostView !== "countdown" || doorTransition || !meta?.countdown || now === null) return;
+    const seconds = countdownSeconds(meta.countdown.startedAt, now);
+    if (seconds < 1) return;
+    const key = `${meta.countdown.startedAt}:${seconds}`;
+    if (lastCountdownGong.current === key) return;
+    const context = countdownContext.current;
+    if (!context || context.state !== "running") return;
+    lastCountdownGong.current = key;
+    try { playCountdownGong(context); } catch { return; }
+  }, [hostView, doorTransition, meta?.countdown?.startedAt, now]);
+
+  function enableMusic() {
+    try {
+      const AudioContextClass = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioContextClass) return;
+      const context = musicContext.current?.state !== "closed" ? musicContext.current : null;
+      const audio = context || new AudioContextClass();
+      musicContext.current = audio;
+      audio.onstatechange = () => {
+        if (musicContext.current === audio) setMusicReady(audio.state === "running");
+      };
+      setMusicEnabled(true);
+      void audio.resume().then(() => setMusicReady(audio.state === "running")).catch(() => setMusicReady(false));
+    } catch {
+      setMusicReady(false);
+    }
+  }
+
+  const musicPlaying = shouldPlayTaskMusic(meta, now);
+  useEffect(() => {
+    if (!musicPlaying || !musicEnabled || !musicReady || !musicContext.current || musicContext.current.state !== "running") return;
+    return startTaskMusic(musicContext.current);
+  }, [musicPlaying, musicEnabled, musicReady, meta?.activeQuestionAttempt, meta?.activeQuestionType, meta?.endsAt]);
+
+  useEffect(() => {
+    if (!musicPlaying || !musicEnabled) return;
+    const resumeWhenVisible = () => {
+      const context = musicContext.current;
+      if (document.visibilityState === "visible" && context && context.state !== "running" && context.state !== "closed") {
+        void context.resume().then(() => setMusicReady(context.state === "running")).catch(() => setMusicReady(false));
+      }
+    };
+    document.addEventListener("visibilitychange", resumeWhenVisible);
+    return () => document.removeEventListener("visibilitychange", resumeWhenVisible);
+  }, [musicPlaying, musicEnabled]);
 
   useEffect(() => {
     const startedAt = meta?.phase === "active" ? meta.finale?.startedAt : undefined;
@@ -148,6 +232,21 @@ export default function GameAdmin() {
     const resultsListener = onValue(ref(db, `games/${gameId}/taskResults`), snapshot => setTaskResults(snapshot.val() || {}));
     return () => { gameListener(); playersListener(); resultsListener(); };
   }, [gameId]);
+
+  useEffect(() => {
+    if (!gameId || !user || meta?.ownerId !== user.uid || meta.phase !== "active"
+      || meta.activeQuestionType !== "order" || meta.activeQuestionStatus !== "active" || !meta.activeQuestionNo) return;
+    let previous: Set<string> | null = null;
+    const attempt = meta.activeQuestionAttempt;
+    return onValue(ref(db, `games/${gameId}/taskResults/${meta.activeQuestionNo}`), snapshot => {
+      const results = (snapshot.val() || {}) as Record<string, TaskResult>;
+      const newKeys = previous ? newCompletionKeys(previous, results, attempt) : [];
+      previous = new Set(Object.keys(results));
+      const context = musicContext.current;
+      if (!context || context.state !== "running") return;
+      try { newKeys.forEach((_, index) => playCompletionChime(context, index * 0.3)); } catch { return; }
+    });
+  }, [gameId, user, meta?.ownerId, meta?.phase, meta?.activeQuestionType, meta?.activeQuestionStatus, meta?.activeQuestionNo, meta?.activeQuestionAttempt]);
 
   useEffect(() => {
     if (!gameId || !user) return;
@@ -226,6 +325,7 @@ export default function GameAdmin() {
 
   async function beginGame() {
     if (!gameId || !user) return;
+    if (musicEnabled) enableMusic();
     await runHostAction(async () => {
       const historyRef = push(ref(db, `profiles/${user.uid}/history`));
       await update(ref(db, `games/${gameId}`), { phase: "active", historyId: historyRef.key });
@@ -371,6 +471,7 @@ export default function GameAdmin() {
 
   async function resumeTask(questionNo: number) {
     if (!gameId || !meta || now === null || meta.activeQuestionNo !== questionNo) return;
+    if (musicEnabled) enableMusic();
     const remaining = meta.pausedRemainingMs;
     if (remaining === undefined || remaining <= 0) {
       await startTask(questionNo);
@@ -389,9 +490,17 @@ export default function GameAdmin() {
     if (!gameId) return;
     await runHostAction(async () => {
       await remove(ref(db, `playerSounds/${gameId}/${player.key}`));
+      await remove(ref(db, `games/${gameId}/scoreAdjustments/${player.key}`));
       await remove(ref(db, `games/${gameId}/players/${player.key}`));
       if (player.uid) await remove(ref(db, `games/${gameId}/playerUids/${player.uid}`));
     }, `Klarte ikkje å kaste ut ${player.name}.`);
+  }
+
+  async function adjustScore(playerKey: string, delta: number) {
+    if (!gameId || !user || busy) return;
+    await runHostAction(async () => {
+      await update(ref(db, `games/${gameId}`), { [`scoreAdjustments/${playerKey}`]: increment(delta) });
+    }, "Klarte ikkje å justere poenga.");
   }
 
   async function judgeBuzz(questionNo: number, decision: "approve" | "reject" | "continue") {
@@ -419,7 +528,7 @@ export default function GameAdmin() {
     const validPlayers = Object.entries(players).filter(([, player]) => typeof player?.name === "string" && typeof player.device === "string");
     if (!validPlayers.length) return;
     const names = new Map(validPlayers.map(([key, player]) => [key, player.name]));
-    const ranking = rankPlayerTotals(validPlayers.map(([key]) => key), taskResults);
+    const ranking = rankPlayerTotals(validPlayers.map(([key]) => key), taskResults, meta.scoreAdjustments);
     try {
       const AudioContextClass = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (AudioContextClass) {
@@ -463,8 +572,9 @@ export default function GameAdmin() {
 
   function openDoor(questionNo: number) {
     if (!meta || doorTransition) return;
+    if (musicEnabled) enableMusic();
     const currentTask = meta.activeQuestionNo === questionNo && (meta.activeQuestionStatus === "active" || meta.activeQuestionStatus === "paused");
-    if (!currentTask && !meta.completedQuestions?.[String(questionNo)]) playDoorChime();
+    if (!currentTask && !meta.completedQuestions?.[String(questionNo)]) { prepareCountdownSound(); playDoorChime(); }
     setActionError("");
     setSelectedQuestionNo(questionNo);
     setDoorTransition("opening");
@@ -498,7 +608,7 @@ export default function GameAdmin() {
   const playerList = Object.entries(players)
     .filter(([, player]) => typeof player?.name === "string" && typeof player.device === "string")
     .map(([key, player]) => ({ key, ...player }));
-  const taskScores = pointsByPlayer(taskResults);
+  const taskScores = pointsByPlayer(taskResults, meta?.scoreAdjustments);
   const scoreboard = playerList
     .map(player => ({ ...player, score: taskScores.get(player.key) || 0 }))
     .sort((a, b) => b.score - a.score);
@@ -528,6 +638,7 @@ export default function GameAdmin() {
   const page: React.CSSProperties = { minHeight: "100vh", boxSizing: "border-box", padding: 24, background: "#f2f4ef", color: "#202b27", fontFamily: "system-ui, sans-serif" };
 
   if (!meta) return <LoadingScreen />;
+  const musicToggle = <button type="button" className="host-light-button task-music-toggle" onClick={() => { if (musicEnabled && musicReady) setMusicEnabled(false); else enableMusic(); }} aria-label={musicEnabled && musicReady ? "Slå av ventemusikk" : "Slå på ventemusikk"} title={musicEnabled && musicReady ? "Slå av ventemusikk" : "Slå på ventemusikk"}>{musicEnabled && musicReady ? <Volume2 size={19} aria-hidden="true" /> : <VolumeX size={19} aria-hidden="true" />}</button>;
   if (meta.phase === "ended") return <InactiveGame />;
   if (meta.phase === "lobby") return (
     <main className="game-page game-lobby" style={{ ...page, maxWidth: 850, margin: "0 auto" }}>
@@ -614,7 +725,7 @@ export default function GameAdmin() {
           </div>
           <div className="calendar-score-column"><aside className="calendar-scoreboard santa-list" aria-labelledby="calendar-score-title">
             <h2 id="calendar-score-title">Snille born</h2>
-            {scoreboard.map((player, index) => <div key={player.key} className="calendar-score-row"><span><b className="santa-list-rank">{index + 1}.</b> {player.name}</span><strong>{player.score}</strong></div>)}
+            {scoreboard.map((player, index) => <div key={player.key} className="calendar-score-row"><span><b className="santa-list-rank">{index + 1}.</b> {player.name}</span><div className="score-adjust-controls"><button type="button" onClick={() => adjustScore(player.key, -1)} disabled={busy || Boolean(doorTransition)} aria-label={`Trekk eitt poeng frå ${player.name}`} title="Trekk eitt poeng"><Minus size={16} aria-hidden="true" /></button><strong>{player.score}</strong><button type="button" onClick={() => adjustScore(player.key, 1)} disabled={busy || Boolean(doorTransition)} aria-label={`Gje eitt poeng til ${player.name}`} title="Gje eitt poeng"><Plus size={16} aria-hidden="true" /></button></div></div>)}
             {scoreboard.length === 0 && <p className="santa-list-empty">Lista er tom enno.</p>}
           </aside>
           <button type="button" className="host-white-button finale-open" onClick={showFinale} disabled={busy || Boolean(doorTransition) || !playerList.length || Boolean(meta.countdown) || meta.activeQuestionStatus === "active" || meta.activeQuestionStatus === "paused"}>Vis podiet</button>
@@ -634,7 +745,7 @@ export default function GameAdmin() {
           {actionError && <p role="alert" className="host-error">{actionError}</p>}
           <div className="host-actions">
             <button type="button" className="host-light-button" onClick={closeDoor} disabled={Boolean(doorTransition) || busy}><ArrowLeft size={18} aria-hidden="true" /> Tilbake</button>
-            <button type="button" className="host-white-button" onClick={() => beginCountdown(selectedQuestionNo)} disabled={busy || Boolean(doorTransition)}>Prøv igjen <ArrowRight size={18} aria-hidden="true" /></button>
+            <button type="button" className="host-white-button" onClick={() => { prepareCountdownSound(); void beginCountdown(selectedQuestionNo); }} disabled={busy || Boolean(doorTransition)}>Prøv igjen <ArrowRight size={18} aria-hidden="true" /></button>
           </div>
         </div> : hostView === "task" ? <div className="host-stage-content">
           <p className="stage-eyebrow">Oppgåve {selectedQuestionNo} · {selectedQuestion.type === "buzzer" ? "Trykknapp" : "Talrekkjefølgje"}</p>
@@ -648,8 +759,9 @@ export default function GameAdmin() {
                 <button type="button" className="host-primary" onClick={() => judgeBuzz(selectedQuestionNo, "approve")} disabled={busy}>Godkjenn</button>
                 <button type="button" className="host-danger" onClick={() => judgeBuzz(selectedQuestionNo, "reject")} disabled={busy}>Underkjenn</button>
                 <button type="button" className="host-secondary" onClick={() => judgeBuzz(selectedQuestionNo, "continue")} disabled={busy}>Fortsett</button>
+                {musicToggle}
               </div>
-            </> : <><p role="status">Ventar på første trykk.</p><button type="button" className="host-danger" onClick={() => stopTask(selectedQuestionNo)} disabled={busy}>Avslutt oppgåva</button></>)}
+            </> : <><p role="status">Ventar på første trykk.</p><div className="host-actions"><button type="button" className="host-danger" onClick={() => stopTask(selectedQuestionNo)} disabled={busy}>Avslutt oppgåva</button>{musicToggle}</div></>)}
             {meta.buzzes?.[String(selectedQuestionNo)]?.points !== undefined && <p role="status" className="buzzer-player-name"><span style={{ textTransform: "none" }}>Klart av </span>{meta.buzzes[String(selectedQuestionNo)].name}</p>}
           </> : <>
             {(activeQuestion || pausedQuestion) && <>
@@ -657,7 +769,8 @@ export default function GameAdmin() {
               <div role="progressbar" aria-label="Tid att på oppgåva" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(taskTimePercent)} className="host-progress"><div style={{ width: `${taskTimePercent}%`, height: "100%", background: taskTimePercent <= 20 ? "#a8342c" : "#25805d", transition: "width .2s linear" }} /></div>
               <div className="host-actions">
                 {activeQuestion ? <button type="button" className="host-secondary" onClick={() => pauseTask(selectedQuestionNo)} disabled={busy}>Pause tida</button> : <button type="button" className="host-primary" onClick={() => resumeTask(selectedQuestionNo)} disabled={busy}>Hald fram</button>}
-                <button type="button" className="host-secondary" onClick={() => startTask(selectedQuestionNo)} disabled={busy}>Start tida på nytt</button>
+                {musicToggle}
+                <button type="button" className="host-secondary" onClick={() => { if (musicEnabled) enableMusic(); void startTask(selectedQuestionNo); }} disabled={busy}>Start tida på nytt</button>
                 <button type="button" className="host-danger" onClick={() => stopTask(selectedQuestionNo)} disabled={busy}>Avslutt oppgåva</button>
               </div>
             </>}

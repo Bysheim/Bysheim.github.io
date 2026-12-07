@@ -68,6 +68,7 @@ export interface GameMeta {
   completedQuestions?: Record<string, boolean>;
   buzzes?: Record<string, BuzzerPress>;
   taskResults?: Record<string, Record<string, TaskResult>>;
+  scoreAdjustments?: Record<string, number>;
   endsAt?: number;        // servertid i ms
   answer?: number[];      // HVIS: lesbar for alle
 }

@@ -196,7 +196,7 @@ export default function GameEditor() {
           [`games/${gameId}/durationSec`]: cleanQuestions[0].durationSec,
           ...(originalMeta.phase === "ended" ? Object.fromEntries(Object.entries({
             phase: "lobby", questionNo: 0, activeQuestionNo: null, activeQuestionKey: null,
-            activeQuestionStatus: null, countdown: null, endsAt: null, answer: null, completedQuestions: null, taskResults: null
+            activeQuestionStatus: null, countdown: null, endsAt: null, answer: null, completedQuestions: null, taskResults: null, scoreAdjustments: null
           }).map(([key, value]) => [`games/${gameId}/${key}`, value])) : {})
         });
         nav("/");

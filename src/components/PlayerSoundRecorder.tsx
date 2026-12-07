@@ -13,6 +13,7 @@ export default function PlayerSoundRecorder({ value, onChange, disabled }: {
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previewRef = useRef<HTMLAudioElement | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -33,6 +34,7 @@ export default function PlayerSoundRecorder({ value, onChange, disabled }: {
       return;
     }
     setRequesting(true);
+    previewRef.current?.pause();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!mountedRef.current) {
@@ -45,14 +47,25 @@ export default function PlayerSoundRecorder({ value, onChange, disabled }: {
       const chunks: Blob[] = [];
       let failed = false;
       let completed = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
       recorder.onerror = () => { failed = true; if (mountedRef.current) setError("Opptaket feila. Prøv igjen."); };
+      recorder.onstart = () => {
+        if (!mountedRef.current || recorderRef.current !== recorder || recorder.state !== "recording") return;
+        timer = setTimeout(() => {
+          if (recorder.state === "recording") {
+            completed = true;
+            recorder.stop();
+          }
+        }, 3000);
+        timerRef.current = timer;
+      };
       recorder.onstop = () => {
-        if (timerRef.current) clearTimeout(timerRef.current);
-        timerRef.current = null;
+        if (timer) clearTimeout(timer);
+        if (timerRef.current === timer) timerRef.current = null;
         stream.getTracks().forEach(track => track.stop());
-        streamRef.current = null;
-        recorderRef.current = null;
+        if (streamRef.current === stream) streamRef.current = null;
+        if (recorderRef.current === recorder) recorderRef.current = null;
         if (!mountedRef.current) return;
         setRecording(false);
         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
@@ -73,12 +86,6 @@ export default function PlayerSoundRecorder({ value, onChange, disabled }: {
       onChange("");
       recorder.start();
       setRecording(true);
-      timerRef.current = setTimeout(() => {
-        if (recorder.state === "recording") {
-          completed = true;
-          recorder.stop();
-        }
-      }, 3000);
     } catch {
       streamRef.current?.getTracks().forEach(track => track.stop());
       streamRef.current = null;
@@ -95,7 +102,7 @@ export default function PlayerSoundRecorder({ value, onChange, disabled }: {
         {recording ? "Tek opp lyd…" : requesting ? "Ventar på mikrofon…" : processing ? "Lagrar lyd…" : value ? "Ta opp på nytt" : "Ta opp julelyd"}
       </span>
     </button>
-    {value && <audio controls src={value} aria-label="Høyr opptaket ditt" />}
+    {value && <audio ref={previewRef} controls src={value} aria-label="Høyr opptaket ditt" />}
     {error && <p role="alert" className="player-sound-error">{error}</p>}
   </div>;
 }
