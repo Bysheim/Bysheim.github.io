@@ -91,6 +91,7 @@ export default function Home() {
     try {
       await update(ref(db), {
         [`hostQuestionImages/${user.uid}/${id}`]: null,
+        [`playerSounds/${id}`]: null,
         [`handles/${game.handle}`]: null,
         [`games/${id}`]: null
       });

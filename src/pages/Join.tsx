@@ -8,6 +8,7 @@ import InactiveGame from "./InactiveGame";
 import { runTransaction } from "firebase/database";
 import { signInAnonymously } from "firebase/auth";
 import LoadingScreen from "../components/LoadingScreen";
+import PlayerSoundRecorder from "../components/PlayerSoundRecorder";
 
 export default function Join() {
   const { handle } = useParams();
@@ -16,6 +17,8 @@ export default function Join() {
   const [gamePhase, setGamePhase] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [err, setErr] = useState("");
+  const [sound, setSound] = useState("");
+  const [joining, setJoining] = useState(false);
   const storeKey = gameId ? `hg_${handle}_name` : "";
   const device = getDeviceId();
 
@@ -45,8 +48,11 @@ export default function Join() {
     setErr("");
     const clean = nameKey(name);
     if (!clean) { setErr("Skriv inn eit gyldig namn."); return; }
+    if (!sound) { setErr("Ta opp ein lyd før du blir med."); return; }
     if (!gameId) { setErr("Fann ikkje spelet."); return; }
+    if (joining) return;
 
+    setJoining(true);
     try {
       const phaseSnapshot = await get(ref(db, `games/${gameId}/phase`));
       if (phaseSnapshot.val() === "ended") {
@@ -64,6 +70,7 @@ export default function Join() {
       if (!result.committed) {
         const cur = player;
         if (cur && cur.device === device) {
+          await set(ref(db, `playerSounds/${gameId}/${clean}`), sound);
           await set(ref(db, `games/${gameId}/playerUids/${guest.uid}`), { key: clean });
           lsSet(`hg_${handle}_name`, name.trim());
           nav(`/g/${handle}/play`);
@@ -72,11 +79,14 @@ export default function Join() {
         setErr("Namnet er allereie teke.");
         return;
       }
+      await set(ref(db, `playerSounds/${gameId}/${clean}`), sound);
       await set(ref(db, `games/${gameId}/playerUids/${guest.uid}`), { key: clean });
       lsSet(`hg_${handle}_name`, name.trim());
       nav(`/g/${handle}/play`);
     } catch (reason) {
       setErr(nynorskError(reason, "Kunne ikkje bli med i spelet. Prøv igjen."));
+    } finally {
+      setJoining(false);
     }
   }
 
@@ -91,8 +101,9 @@ export default function Join() {
       <p className="festive-eyebrow">Høveleg Gissing</p>
       <h1>Skriv inn namnet ditt</h1>
       <input style={{ padding: 10, fontSize: 16, width: "100%", border: err ? "1px solid #c62828" : "1px solid #ccc", borderRadius: 8 }} autoFocus maxLength={50} value={name} onChange={e => setName(e.target.value)} />
+      <PlayerSoundRecorder value={sound} onChange={setSound} disabled={joining} />
       {err && <p style={{ color: "#c62828", fontSize: 14 }}>{err}</p>}
-      <button style={{ marginTop: 12, padding: 12, fontSize: 18, border: "none", borderRadius: 4, background: "#a92f38", color: "#fff", cursor: "pointer" }}>Bli med</button>
+      <button disabled={!sound || joining} style={{ marginTop: 12, padding: 12, fontSize: 18, border: "none", borderRadius: 4, background: "#a92f38", color: "#fff", cursor: "pointer" }}>{joining ? "Blir med…" : "Bli med"}</button>
     </form>
   );
 }

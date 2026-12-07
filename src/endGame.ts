@@ -42,6 +42,7 @@ export async function endGame(gameId: string, userId: string) {
   });
   await set(ref(db, `handles/${nextHandle}`), { gameId, ownerId: userId });
   await remove(ref(db, `handles/${oldHandle}`));
+  await remove(ref(db, `playerSounds/${gameId}`));
   await remove(ref(db, `games/${gameId}/players`));
   await remove(ref(db, `games/${gameId}/playerUids`));
 }

@@ -121,6 +121,17 @@ section[role="dialog"] h1, section[role="dialog"] h2 { overflow-wrap: anywhere; 
 .calendar-door:nth-child(3n) .calendar-door-front { background: #c18435; }
 .calendar-door-number { font: 400 38px/1 "DM Serif Display", Georgia, serif; }
 .calendar-door--opening .calendar-door-front, .calendar-door--completed .calendar-door-front { transform: rotateY(-105deg); }
+.calendar-door--opening { z-index: 2; }
+.calendar-sparkles { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.calendar-sparkles span { position: absolute; left: 50%; top: 50%; color: #ffe6a0; font-size: 19px; line-height: 1; opacity: 0; text-shadow: 0 0 10px #fff1bd; animation: door-sparkle .6s ease-out both; }
+.calendar-sparkles span:nth-child(1) { --spark-x: -42px; --spark-y: -42px; }
+.calendar-sparkles span:nth-child(2) { --spark-x: 36px; --spark-y: -51px; animation-delay: .04s; }
+.calendar-sparkles span:nth-child(3) { --spark-x: 54px; --spark-y: -8px; animation-delay: .08s; }
+.calendar-sparkles span:nth-child(4) { --spark-x: 40px; --spark-y: 40px; animation-delay: .02s; }
+.calendar-sparkles span:nth-child(5) { --spark-x: -8px; --spark-y: 48px; animation-delay: .06s; }
+.calendar-sparkles span:nth-child(6) { --spark-x: -52px; --spark-y: 25px; animation-delay: .03s; }
+.calendar-sparkles span:nth-child(7) { --spark-x: -8px; --spark-y: -59px; animation-delay: .1s; }
+@keyframes door-sparkle { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.3); } 25% { opacity: 1; } 100% { opacity: 0; transform: translate(calc(-50% + var(--spark-x)), calc(-50% + var(--spark-y))) scale(1.1); } }
 .calendar-door--closing .calendar-door-front { animation: door-close .45s ease both; }
 .calendar-screen--entering .calendar-content { animation: calendar-enter .65s ease both; }
 .calendar-screen--returning .calendar-content { animation: calendar-return .5s ease both; }
@@ -178,7 +189,8 @@ section[role="dialog"] h1, section[role="dialog"] h2 { overflow-wrap: anywhere; 
 .player-order-heading { margin: 24px 0 14px; font-size: 18px; }
 .player-order > div { justify-content: center; }
 .player-submit { margin-top: 24px; }
-.finale-screen { display: grid; align-items: center; }
+.finale-screen { position: relative; isolation: isolate; display: grid; align-items: center; }
+.finale-screen .fireworks { position: fixed; inset: 0; }
 .finale-content { width: min(100%, 850px); margin: 0 auto; text-align: center; }
 .finale-content .stage-eyebrow, .player-finale .stage-eyebrow { color: #e6c982; }
 .finale-content h1, .player-finale h1 { margin: 0; font-size: 48px; line-height: 1.15; overflow-wrap: anywhere; }
@@ -229,6 +241,15 @@ button[data-order-value][aria-pressed="true"] { background: #fae4df !important; 
 }
 .join-form h1 { color: #174d3b; font-size: 32px; }
 .join-form button { width: 100%; font-weight: 700; }
+.player-sound-recorder { margin-top: 18px; }
+.player-sound-recorder .record-sound-button { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 12px; border: 1px solid #155b4c; border-radius: 4px; background: #fff; color: #155b4c; cursor: pointer; }
+.record-sound-label { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.player-sound-recorder .record-sound-button--recording { background: #e9f4ed; opacity: 1; }
+.record-sound-button--recording::before { content: ""; position: absolute; inset: 0; background: #9cdbb5; transform-origin: bottom; animation: recording-drain 3s linear forwards; }
+@keyframes recording-drain { from { transform: scaleY(1); } to { transform: scaleY(0); } }
+.player-sound-recorder audio { display: block; width: 100%; margin-top: 12px; }
+.player-sound-recorder p { font-size: 13px; }
+.player-sound-recorder .player-sound-error { color: #a8342c; }
 
 .home-page { display: flow-root; padding-top: 7px; }
 .home-content { padding-top: 46px !important; }
@@ -300,4 +321,6 @@ button[data-order-value][aria-pressed="true"] { background: #fae4df !important; 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
   .fireworks span { animation: none; opacity: .7; }
+  .record-sound-button--recording::before { animation: none; }
+  .calendar-sparkles { display: none; }
 }

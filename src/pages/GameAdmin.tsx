@@ -9,8 +9,36 @@ import { buzzerDecisionUpdates, completedQuestionResetUpdates, pointsByPlayer, q
 import LoadingScreen from "../components/LoadingScreen";
 import { endGame } from "../endGame";
 import { countdownSeconds, finaleRevealDelay } from "../playerView";
+import { remainingFanfare } from "../fanfare";
 import { calendarLayout } from "../calendarLayout";
 import { ArrowLeft, ArrowRight, Circle, Crown, Heart, QrCode, Snowflake, TreePine } from "lucide-react";
+
+function playDoorChime() {
+  try {
+    const AudioContextClass = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextClass) return;
+    const context = new AudioContextClass();
+    const start = context.currentTime;
+    [1047, 1319, 1568].forEach((frequency, index) => {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const noteStart = start + index * 0.09;
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, noteStart);
+      gain.gain.exponentialRampToValueAtTime(0.035, noteStart + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, noteStart + 0.32);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      if (index === 2) oscillator.onended = () => { void context.close().catch(() => undefined); };
+      oscillator.start(noteStart);
+      oscillator.stop(noteStart + 0.33);
+    });
+    if (context.state === "suspended") void context.resume().catch(() => context.close().catch(() => undefined));
+  } catch {
+    return;
+  }
+}
 
 export default function GameAdmin() {
   const { handle } = useParams();
@@ -21,6 +49,8 @@ export default function GameAdmin() {
   const [gameId, setGameId] = useState<string | null>(null);
   const [meta, setMeta] = useState<GameMeta | null>(null);
   const [questionImages, setQuestionImages] = useState<Record<string, string>>({});
+  const [playerSounds, setPlayerSounds] = useState<Record<string, string>>({});
+  const [soundBlocked, setSoundBlocked] = useState(false);
   const [players, setPlayers] = useState<Record<string, PlayerEntry>>({});
   const [taskResults, setTaskResults] = useState<Record<string, Record<string, TaskResult>>>({});
   const [selectedQuestionNo, setSelectedQuestionNo] = useState<number | null>(null);
@@ -36,10 +66,60 @@ export default function GameAdmin() {
   const expiredTaskRef = useRef("");
   const transitionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startingCountdown = useRef(false);
+  const lastBuzzSound = useRef("");
+  const buzzAudio = useRef<HTMLAudioElement | null>(null);
+  const fanfareContext = useRef<AudioContext | null>(null);
+  const playedFinale = useRef<number | null>(null);
 
   useEffect(() => () => {
     if (transitionTimer.current) clearTimeout(transitionTimer.current);
+    if (fanfareContext.current) void fanfareContext.current.close().catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    const startedAt = meta?.phase === "active" ? meta.finale?.startedAt : undefined;
+    if (startedAt === undefined) {
+      if (playedFinale.current !== null && fanfareContext.current) {
+        void fanfareContext.current.close().catch(() => undefined);
+        fanfareContext.current = null;
+      }
+      playedFinale.current = null;
+      return;
+    }
+    if (now === null) return;
+    const elapsed = now - startedAt;
+    if (elapsed >= finaleRevealDelay(1)) {
+      if (fanfareContext.current) void fanfareContext.current.close().catch(() => undefined);
+      fanfareContext.current = null;
+      playedFinale.current = startedAt;
+      return;
+    }
+    const context = fanfareContext.current;
+    if (!context || context.state === "closed" || playedFinale.current !== null) return;
+    playedFinale.current = startedAt;
+    try {
+      const notes = remainingFanfare(elapsed, finaleRevealDelay(1));
+      const audioStart = context.currentTime;
+      notes.forEach(note => {
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        const noteStart = audioStart + note.start / 1000;
+        const noteEnd = noteStart + note.duration / 1000;
+        oscillator.type = "triangle";
+        oscillator.frequency.value = note.frequency;
+        gain.gain.setValueAtTime(0.0001, noteStart);
+        gain.gain.linearRampToValueAtTime(0.035, noteStart + Math.min(0.03, note.duration / 2000));
+        gain.gain.linearRampToValueAtTime(0.0001, noteEnd);
+        oscillator.connect(gain);
+        gain.connect(context.destination);
+        oscillator.start(noteStart);
+        oscillator.stop(noteEnd);
+      });
+    } catch {
+      void context.close().catch(() => undefined);
+      fanfareContext.current = null;
+    }
+  }, [meta?.finale?.startedAt, meta?.phase, now]);
 
   useEffect(() => {
     if (!calendarGrid) return;
@@ -75,6 +155,38 @@ export default function GameAdmin() {
       setActionError("Klarte ikkje å laste bileta til oppgåvene.");
     });
   }, [gameId, user]);
+
+  useEffect(() => {
+    if (!gameId || !user || meta?.ownerId !== user.uid) return;
+    return onValue(ref(db, `playerSounds/${gameId}`), snapshot => setPlayerSounds(snapshot.val() || {}), () => {
+      setActionError("Klarte ikkje å laste spelarlydane.");
+    });
+  }, [gameId, user, meta?.ownerId]);
+
+  const currentBuzz = meta?.phase === "active" && meta.activeQuestionType === "buzzer" && meta.activeQuestionStatus === "active" && meta.activeQuestionNo
+    ? meta.buzzes?.[String(meta.activeQuestionNo)] : undefined;
+  const currentBuzzSound = currentBuzz ? playerSounds[currentBuzz.key] : undefined;
+
+  useEffect(() => {
+    if (!currentBuzz || !meta?.activeQuestionNo) {
+      lastBuzzSound.current = "";
+      setSoundBlocked(false);
+      return;
+    }
+    if (!currentBuzzSound) return;
+    const buzzId = `${meta.activeQuestionNo}:${currentBuzz.attempt || ""}:${currentBuzz.key}:${currentBuzz.completedAt}`;
+    if (lastBuzzSound.current === buzzId) return;
+    lastBuzzSound.current = buzzId;
+    setSoundBlocked(false);
+    buzzAudio.current?.pause();
+    const audio = new Audio(currentBuzzSound);
+    buzzAudio.current = audio;
+    void audio.play().catch(() => {
+      if (buzzAudio.current === audio) setSoundBlocked(true);
+    });
+  }, [currentBuzz?.key, currentBuzz?.attempt, currentBuzz?.completedAt, currentBuzzSound, meta?.activeQuestionNo]);
+
+  useEffect(() => () => { buzzAudio.current?.pause(); buzzAudio.current = null; }, []);
 
   useEffect(() => {
     if (now === null || !user || !gameId || !meta || meta.phase !== "active"
@@ -276,6 +388,7 @@ export default function GameAdmin() {
   async function kickPlayer(player: PlayerEntry & { key: string; uid?: string }) {
     if (!gameId) return;
     await runHostAction(async () => {
+      await remove(ref(db, `playerSounds/${gameId}/${player.key}`));
       await remove(ref(db, `games/${gameId}/players/${player.key}`));
       if (player.uid) await remove(ref(db, `games/${gameId}/playerUids/${player.uid}`));
     }, `Klarte ikkje å kaste ut ${player.name}.`);
@@ -307,11 +420,24 @@ export default function GameAdmin() {
     if (!validPlayers.length) return;
     const names = new Map(validPlayers.map(([key, player]) => [key, player.name]));
     const ranking = rankPlayerTotals(validPlayers.map(([key]) => key), taskResults);
-    await runHostAction(async () => {
+    try {
+      const AudioContextClass = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioContextClass) {
+        fanfareContext.current = new AudioContextClass();
+        if (fanfareContext.current.state === "suspended") void fanfareContext.current.resume().catch(() => undefined);
+      }
+    } catch {
+      fanfareContext.current = null;
+    }
+    const success = await runHostAction(async () => {
       await update(ref(db, `games/${gameId}`), {
         finale: { startedAt: serverTimestamp(), players: Object.fromEntries(ranking.map(player => [player.key, { name: names.get(player.key), place: player.place, points: player.points }])) }
       });
     }, "Klarte ikkje å vise podiet.");
+    if (!success && fanfareContext.current) {
+      void fanfareContext.current.close().catch(() => undefined);
+      fanfareContext.current = null;
+    }
   }
 
   async function closeFinale() {
@@ -337,6 +463,8 @@ export default function GameAdmin() {
 
   function openDoor(questionNo: number) {
     if (!meta || doorTransition) return;
+    const currentTask = meta.activeQuestionNo === questionNo && (meta.activeQuestionStatus === "active" || meta.activeQuestionStatus === "paused");
+    if (!currentTask && !meta.completedQuestions?.[String(questionNo)]) playDoorChime();
     setActionError("");
     setSelectedQuestionNo(questionNo);
     setDoorTransition("opening");
@@ -432,6 +560,7 @@ export default function GameAdmin() {
   return (
     <main className="host-experience">
       {meta.finale ? <div className="host-stage finale-screen">
+        <div className="fireworks" aria-hidden="true"><span /><span /><span /></div>
         <div className="finale-content">
           <p className="stage-eyebrow">Høveleg Gissing</p>
           <h1>Podiet</h1>
@@ -471,10 +600,12 @@ export default function GameAdmin() {
               const isOpening = doorTransition === "opening" && selectedQuestionNo === questionNo;
               const isClosing = doorTransition === "closing" && selectedQuestionNo === questionNo && !completed;
               const otherActive = Boolean(meta.activeQuestionNo && meta.activeQuestionNo !== questionNo && (meta.activeQuestionStatus === "active" || meta.activeQuestionStatus === "paused"));
+              const isNewOpening = isOpening && !completed && !(meta.activeQuestionNo === questionNo && (meta.activeQuestionStatus === "active" || meta.activeQuestionStatus === "paused"));
               const decorations = [<span className="calendar-bauble"><Circle size={32} /></span>, <TreePine size={32} />, <Heart size={32} />, <Snowflake size={32} />];
               return <button key={questionNo} type="button" className={`calendar-door${completed ? " calendar-door--completed" : ""}${isOpening ? " calendar-door--opening" : ""}${isClosing ? " calendar-door--closing" : ""}`} style={{ gridColumn: `span ${layout.spans[index]}` }} onClick={() => openDoor(questionNo)} disabled={Boolean(doorTransition) || (otherActive && !completed)} aria-label={`Oppgåve ${questionNo}, ${completed ? "fullført" : "ikkje fullført"}`}>
                 <span className="calendar-door-inside" aria-hidden="true">{completed ? decorations[index % decorations.length] : "✦"}</span>
                 <span className="calendar-door-front"><span className="calendar-door-number">{questionNo}</span></span>
+                {isNewOpening && <span className="calendar-sparkles" aria-hidden="true"><span>✦</span><span>✦</span><span>✦</span><span>✦</span><span>✦</span><span>✦</span><span>✦</span></span>}
               </button>;
             })}
           </div>
@@ -512,6 +643,7 @@ export default function GameAdmin() {
           {selectedQuestion.type === "buzzer" ? <>
             {activeQuestion && (meta.buzzes?.[String(selectedQuestionNo)] ? <>
               <p role="status" className="buzzer-player-name">{meta.buzzes[String(selectedQuestionNo)].name}</p>
+              {soundBlocked && <p role="alert">Nettlesaren blokkerte lyden. <button type="button" className="host-light-button" onClick={() => { void buzzAudio.current?.play().then(() => setSoundBlocked(false)).catch(() => setActionError("Klarte ikkje å spele av lyden.")); }}>Spel av lyden</button></p>}
               <div className="host-actions">
                 <button type="button" className="host-primary" onClick={() => judgeBuzz(selectedQuestionNo, "approve")} disabled={busy}>Godkjenn</button>
                 <button type="button" className="host-danger" onClick={() => judgeBuzz(selectedQuestionNo, "reject")} disabled={busy}>Underkjenn</button>
