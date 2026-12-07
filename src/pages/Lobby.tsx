@@ -125,7 +125,7 @@ export default function Lobby() {
                 <p><strong>{finalePlayer.place}.</strong><span>plass</span></p>
                 <p><strong>{finalePlayer.points}</strong><span>poeng totalt</span></p>
               </div>
-            </> : <><p className="stage-eyebrow">Høveleg Gissing</p><h1>{finalePlayer ? "Snart kjem resultatet" : "Du vart med etter at podiet vart opna"}</h1></>}
+            </> : <><p className="stage-eyebrow">Høveleg Gissing</p><h1>{finalePlayer ? "Nissen reknar..." : "Du vart med etter at podiet vart opna"}</h1></>}
           </section>
         ) : meta.phase === "active" && meta.countdown ? (
           <section className="host-intro player-countdown">
