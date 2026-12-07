@@ -140,6 +140,7 @@ export default function Home() {
         activeQuestionNo: null,
         activeQuestionKey: null,
         activeQuestionAttempt: null,
+        countdown: null,
         activeQuestionStatus: null,
         activeQuestionType: null,
         pausedRemainingMs: null,

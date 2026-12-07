@@ -6,6 +6,24 @@ export function questionResetUpdates(questionNo: number, type?: "order" | "buzze
     : { [`taskResults/${questionNo}`]: null };
 }
 
+export function completedQuestionResetUpdates(questionNo: number, activeQuestionNo?: number): Record<string, null> {
+  return {
+    [`taskResults/${questionNo}`]: null,
+    [`buzzes/${questionNo}`]: null,
+    [`completedQuestions/${questionNo}`]: null,
+    ...(activeQuestionNo === questionNo ? {
+      activeQuestionNo: null,
+      activeQuestionKey: null,
+      activeQuestionAttempt: null,
+      activeQuestionStatus: null,
+      activeQuestionType: null,
+      pausedRemainingMs: null,
+      endsAt: null,
+      answer: null
+    } : {})
+  };
+}
+
 export function buzzerDecisionUpdates(questionNo: number, press: BuzzerPress, previous: TaskResult | undefined, completedQuestions: Record<string, boolean>, decision: "approve" | "reject" | "continue"): Record<string, unknown> {
   if (decision === "continue") return { [`buzzes/${questionNo}`]: null };
 

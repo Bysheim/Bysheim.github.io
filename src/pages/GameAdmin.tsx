@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, Navigate } from "react-router-dom";
-import { db, ref, update, remove, onValue, push } from "../firebase";
+import { db, ref, update, remove, onValue, push, serverTimestamp } from "../firebase";
 import type { DataSnapshot, GameMeta, PlayerEntry, TaskResult } from "../firebase";
 import { useAuth, qrUrl, nynorskError, useServerNow } from "../util";
 import Timer from "../components/Timer";
 import InactiveGame from "./InactiveGame";
-import { buzzerDecisionUpdates, pointsByPlayer, questionResetUpdates, rankTaskResults } from "../scoring";
+import { buzzerDecisionUpdates, completedQuestionResetUpdates, pointsByPlayer, questionResetUpdates, rankTaskResults } from "../scoring";
 import LoadingScreen from "../components/LoadingScreen";
-import { QrCode } from "lucide-react";
+import { countdownSeconds } from "../playerView";
+import { ArrowLeft, ArrowRight, Circle, Heart, QrCode, Snowflake, TreePine } from "lucide-react";
 
 export default function GameAdmin() {
   const { handle } = useParams();
@@ -20,10 +21,18 @@ export default function GameAdmin() {
   const [players, setPlayers] = useState<Record<string, PlayerEntry>>({});
   const [taskResults, setTaskResults] = useState<Record<string, Record<string, TaskResult>>>({});
   const [selectedQuestionNo, setSelectedQuestionNo] = useState<number | null>(null);
+  const [hostView, setHostView] = useState<"calendar" | "countdown" | "intro" | "task" | "scoreboard">("calendar");
+  const [doorTransition, setDoorTransition] = useState<"opening" | "closing" | null>(null);
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const expiredTaskRef = useRef("");
+  const transitionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startingCountdown = useRef(false);
+
+  useEffect(() => () => {
+    if (transitionTimer.current) clearTimeout(transitionTimer.current);
+  }, []);
 
   useEffect(() => {
     if (!handle) return;
@@ -91,27 +100,27 @@ export default function GameAdmin() {
     }, "Klarte ikkje å starte spelet.");
   }
 
-  async function startTask(questionNo: number) {
-    if (!gameId || !meta) return;
+  async function startTask(questionNo: number): Promise<boolean> {
+    if (!gameId || !meta) return false;
     if (meta.activeQuestionType === "buzzer" && meta.activeQuestionStatus === "active" && meta.activeQuestionNo !== questionNo) {
       setActionError("Godkjenn trykkoppgåva før du startar ei anna oppgåve.");
-      return;
+      return false;
     }
     const question = meta.questions?.[questionNo - 1];
     if (question?.type !== "buzzer" && now === null) {
       setActionError("Vent litt medan serverklokka blir lasta.");
-      return;
+      return false;
     }
     if (!question) {
       setActionError("Fann ikkje oppgåva.");
-      return;
+      return false;
     }
     const answer = question.answer;
     if (question.type !== "buzzer" && (!Array.isArray(answer) || answer.length !== question.routes
       || answer.some(value => !Number.isInteger(value) || value < 1 || value > question.routes)
       || new Set(answer).size !== question.routes)) {
       setActionError("Oppgåva manglar ein gyldig fasit.");
-      return;
+      return false;
     }
 
     setActionError("");
@@ -135,6 +144,7 @@ export default function GameAdmin() {
         activeQuestionAttempt: attempt,
         activeQuestionStatus: "active",
         activeQuestionType: question.type === "buzzer" ? "buzzer" : "order",
+        countdown: null,
         pausedRemainingMs: null,
         endsAt: question.type === "buzzer" ? null : now! + question.durationSec * 1000,
         n: question.routes,
@@ -145,15 +155,62 @@ export default function GameAdmin() {
       };
       await update(ref(db, `games/${gameId}`), updates);
       setSelectedQuestionNo(questionNo);
+      setHostView("task");
+      return true;
     } catch (reason) {
       console.error("Start av oppgåve feila", { failedStep, gameId, questionNo, reason });
       const message = reason instanceof Error ? reason.message.toLowerCase() : "";
       setActionError(message.includes("invalid token in path")
         ? `Firebase avviste ei databaseadresse då appen prøvde å ${failedStep}.`
         : nynorskError(reason, `Klarte ikkje å ${failedStep}.`));
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+
+  const startTaskRef = useRef(startTask);
+  startTaskRef.current = startTask;
+  useEffect(() => {
+    if (hostView !== "countdown" || doorTransition || busy || !selectedQuestionNo || now === null
+      || meta?.countdown?.questionNo !== selectedQuestionNo || startingCountdown.current
+      || countdownSeconds(meta.countdown.startedAt, now) > 0) return;
+    startingCountdown.current = true;
+    void startTaskRef.current(selectedQuestionNo).then(async started => {
+      if (!started) {
+        try {
+          if (gameId) await update(ref(db, `games/${gameId}`), { countdown: null });
+        } catch {
+          setActionError("Klarte ikkje å stoppe nedteljinga. Prøv igjen.");
+        }
+        setHostView("intro");
+      }
+      startingCountdown.current = false;
+    });
+  }, [hostView, selectedQuestionNo, doorTransition, busy, meta?.countdown, now, gameId]);
+
+  useEffect(() => {
+    if (!user || !meta || user.uid !== meta.ownerId || meta.phase !== "active" || !meta.countdown
+      || hostView !== "calendar" || doorTransition) return;
+    setSelectedQuestionNo(meta.countdown.questionNo);
+    setHostView("countdown");
+  }, [user, meta, hostView, doorTransition]);
+
+  async function beginCountdown(questionNo: number) {
+    if (!gameId || busy) return;
+    setHostView("countdown");
+    const success = await runHostAction(async () => {
+      await update(ref(db, `games/${gameId}`), { countdown: { questionNo, startedAt: serverTimestamp() } });
+    }, "Klarte ikkje å starte nedteljinga.");
+    if (!success) setHostView("intro");
+  }
+
+  async function cancelCountdown() {
+    if (!gameId || busy || startingCountdown.current) return;
+    const success = await runHostAction(async () => {
+      await update(ref(db, `games/${gameId}`), { countdown: null });
+    }, "Klarte ikkje å avbryte nedteljinga.");
+    if (success) closeDoor();
   }
 
   async function stopTask(questionNo: number) {
@@ -215,6 +272,42 @@ export default function GameAdmin() {
     }, "Klarte ikkje å registrere avgjerda.");
   }
 
+  async function resetTask(questionNo: number) {
+    if (!gameId || !meta || busy || doorTransition) return;
+    if (!window.confirm("Er du sikker på at du vil tilbakestille oppgåva? Alle poenga frå denne oppgåva blir fjerna.")) return;
+    const success = await runHostAction(async () => {
+      await update(ref(db, `games/${gameId}`), completedQuestionResetUpdates(questionNo, meta.activeQuestionNo));
+    }, "Klarte ikkje å tilbakestille oppgåva.");
+    if (success) closeDoor();
+  }
+
+  function openDoor(questionNo: number) {
+    if (!meta || doorTransition) return;
+    setActionError("");
+    setSelectedQuestionNo(questionNo);
+    setDoorTransition("opening");
+    transitionTimer.current = setTimeout(() => {
+      const currentTask = meta.activeQuestionNo === questionNo;
+      setDoorTransition(null);
+      if (currentTask && (meta.activeQuestionStatus === "active" || meta.activeQuestionStatus === "paused")) setHostView("task");
+      else if (meta.completedQuestions?.[String(questionNo)]) setHostView("scoreboard");
+      else void beginCountdown(questionNo);
+    }, 650);
+  }
+
+  function closeDoor() {
+    if (doorTransition) return;
+    setActionError("");
+    setDoorTransition("closing");
+    transitionTimer.current = setTimeout(() => {
+      setHostView("calendar");
+      transitionTimer.current = setTimeout(() => {
+        setDoorTransition(null);
+        setSelectedQuestionNo(null);
+      }, 450);
+    }, 500);
+  }
+
   if (user === undefined || gameId === null) return <LoadingScreen />;
   if (gameId === "") return <InactiveGame />;
   if (!user) return <Navigate to="/" replace />;
@@ -229,9 +322,13 @@ export default function GameAdmin() {
     .sort((a, b) => b.score - a.score);
   const questions = meta?.questions || [];
   const selectedQuestion = selectedQuestionNo ? questions[selectedQuestionNo - 1] : null;
+  const countdown = meta?.countdown && now !== null ? countdownSeconds(meta.countdown.startedAt, now) : null;
   const activeQuestion = meta?.activeQuestionNo === selectedQuestionNo && meta.activeQuestionStatus === "active";
   const pausedQuestion = meta?.activeQuestionNo === selectedQuestionNo && meta.activeQuestionStatus === "paused";
   const correctAnswers = selectedQuestionNo ? rankTaskResults(taskResults[String(selectedQuestionNo)] || {}) : [];
+  const currentTaskScores = new Map(correctAnswers.map(entry => [entry.key, entry.points]));
+  const questionScoreboard = scoreboard.map(player => ({ ...player, taskScore: currentTaskScores.get(player.key) || 0 }))
+    .sort((first, second) => second.taskScore - first.taskScore || first.name.localeCompare(second.name));
   const taskTimeLeft = meta?.endsAt && now !== null ? Math.max(0, meta.endsAt - now) : 0;
   const taskRemainingMs = pausedQuestion ? meta?.pausedRemainingMs || 0 : taskTimeLeft;
   const taskTimePercent = selectedQuestion && selectedQuestion.type !== "buzzer" && (activeQuestion || pausedQuestion)
@@ -276,131 +373,111 @@ export default function GameAdmin() {
   );
 
   return (
-    <main className="game-page" style={page}>
-      <header className="game-header host-header festive-panel">
-        <div className="host-title-row">
-          <h1 className="host-game-title">{meta.title || `Spel «${handle}»`}</h1>
-          <button type="button" className="host-qr-button" onClick={() => setQrOpen(true)} aria-label="Vis QR-kode" title="Vis QR-kode"><QrCode size={21} aria-hidden="true" /></button>
+    <main className="host-experience">
+      {hostView === "calendar" ? <div className={`calendar-screen${doorTransition === "opening" ? " calendar-screen--entering" : doorTransition === "closing" ? " calendar-screen--returning" : ""}`}>
+        <header className="calendar-header">
+          <button type="button" className="host-text-button" onClick={() => nav("/")}><ArrowLeft size={18} aria-hidden="true" /> Spela mine</button>
+        </header>
+        <div className="calendar-content">
+          <p className="calendar-eyebrow">Høveleg Gissing</p>
+          <div className="calendar-title-row">
+            <h1>{meta.title || `Spel «${handle}»`}</h1>
+            <button type="button" className="calendar-qr" onClick={() => setQrOpen(true)} aria-label="Vis QR-kode" title="Vis QR-kode"><QrCode size={21} aria-hidden="true" /></button>
+          </div>
+          <p className="calendar-count">{Object.keys(meta.completedQuestions || {}).length} av {questions.length} oppgåver</p>
+          <div className="calendar-layout">
+          <div className="calendar-main">
+          <div className="calendar-grid">
+            {questions.map((_, index) => {
+              const questionNo = index + 1;
+              const completed = Boolean(meta.completedQuestions?.[String(questionNo)]);
+              const isOpening = doorTransition === "opening" && selectedQuestionNo === questionNo;
+              const isClosing = doorTransition === "closing" && selectedQuestionNo === questionNo && !completed;
+              const otherActive = Boolean(meta.activeQuestionNo && meta.activeQuestionNo !== questionNo && (meta.activeQuestionStatus === "active" || meta.activeQuestionStatus === "paused"));
+              const decorations = [<span className="calendar-bauble"><Circle size={32} /></span>, <TreePine size={32} />, <Heart size={32} />, <Snowflake size={32} />];
+              return <button key={questionNo} type="button" className={`calendar-door${completed ? " calendar-door--completed" : ""}${isOpening ? " calendar-door--opening" : ""}${isClosing ? " calendar-door--closing" : ""}`} onClick={() => openDoor(questionNo)} disabled={Boolean(doorTransition) || (otherActive && !completed)} aria-label={`Oppgåve ${questionNo}, ${completed ? "fullført" : "ikkje fullført"}`}>
+                <span className="calendar-door-inside" aria-hidden="true">{completed ? decorations[index % decorations.length] : "✦"}</span>
+                <span className="calendar-door-front"><span className="calendar-door-number">{questionNo}</span></span>
+              </button>;
+            })}
+          </div>
+          {questions.length === 0 && <p>Spelet har ingen oppgåver.</p>}
+          {questions.length > 0 && questions.every((_, index) => meta.completedQuestions?.[String(index + 1)]) && <p className="calendar-finished">Alle oppgåvene er fullførte.</p>}
+          </div>
+          <aside className="calendar-scoreboard santa-list" aria-labelledby="calendar-score-title">
+            <h2 id="calendar-score-title">Snille born</h2>
+            {scoreboard.map((player, index) => <div key={player.key} className="calendar-score-row"><span><b className="santa-list-rank">{index + 1}.</b> {player.name}</span><strong>{player.score}</strong></div>)}
+            {scoreboard.length === 0 && <p className="santa-list-empty">Lista er tom enno.</p>}
+          </aside>
+          </div>
         </div>
-        <button type="button" className="host-brand festive-eyebrow" onClick={() => nav("/")} title="Tilbake til spela dine">Høveleg Gissing</button>
-      </header>
-      {actionError && <p role="alert" style={{ maxWidth: 1200, margin: "0 auto 14px", color: "#a8342c" }}>{actionError}</p>}
+      </div> : selectedQuestion && selectedQuestionNo ? <div className={`host-stage host-stage--${hostView}${doorTransition === "closing" ? " host-stage--leaving" : ""}`}>
+        {hostView === "countdown" ? <div className="host-intro">
+          <p className="stage-eyebrow">Oppgåve {selectedQuestionNo}</p>
+          <div className={`host-countdown${countdown === 0 ? " host-countdown--starting" : ""}`} role="status" aria-live="polite">{countdown === null ? "…" : countdown || "Startar…"}</div>
+          {countdown !== 0 && <button type="button" className="host-light-button" onClick={cancelCountdown} disabled={busy || Boolean(doorTransition)}>Avbryt</button>}
+          {actionError && <p role="alert" className="host-error">{actionError}</p>}
+        </div> : hostView === "intro" ? <div className="host-intro">
+          <p className="stage-eyebrow">Oppgåve {selectedQuestionNo}</p>
+          <h1>{selectedQuestion.type === "buzzer" ? "Trykknapp" : "Talrekkjefølgje"}</h1>
+          {actionError && <p role="alert" className="host-error">{actionError}</p>}
+          <div className="host-actions">
+            <button type="button" className="host-light-button" onClick={closeDoor} disabled={Boolean(doorTransition) || busy}><ArrowLeft size={18} aria-hidden="true" /> Tilbake</button>
+            <button type="button" className="host-white-button" onClick={() => beginCountdown(selectedQuestionNo)} disabled={busy || Boolean(doorTransition)}>Prøv igjen <ArrowRight size={18} aria-hidden="true" /></button>
+          </div>
+        </div> : hostView === "task" ? <div className="host-stage-content">
+          <p className="stage-eyebrow">Oppgåve {selectedQuestionNo} · {selectedQuestion.type === "buzzer" ? "Trykknapp" : "Talrekkjefølgje"}</p>
+          <h1 className="host-task-title">{selectedQuestion.text}</h1>
+          {questionImages[String(selectedQuestionNo - 1)] && <img className="host-task-image" src={questionImages[String(selectedQuestionNo - 1)]} alt={`Bilete til oppgåve ${selectedQuestionNo}`} />}
+          {selectedQuestion.type === "buzzer" ? <>
+            {activeQuestion && (meta.buzzes?.[String(selectedQuestionNo)] ? <>
+              <p role="status" className="buzzer-player-name">{meta.buzzes[String(selectedQuestionNo)].name}</p>
+              <div className="host-actions">
+                <button type="button" className="host-primary" onClick={() => judgeBuzz(selectedQuestionNo, "approve")} disabled={busy}>Godkjenn</button>
+                <button type="button" className="host-danger" onClick={() => judgeBuzz(selectedQuestionNo, "reject")} disabled={busy}>Underkjenn</button>
+                <button type="button" className="host-secondary" onClick={() => judgeBuzz(selectedQuestionNo, "continue")} disabled={busy}>Fortsett</button>
+              </div>
+            </> : <><p role="status">Ventar på første trykk.</p><button type="button" className="host-danger" onClick={() => stopTask(selectedQuestionNo)} disabled={busy}>Avslutt oppgåva</button></>)}
+            {meta.buzzes?.[String(selectedQuestionNo)]?.points !== undefined && <p role="status" className="buzzer-player-name"><span style={{ textTransform: "none" }}>Klart av </span>{meta.buzzes[String(selectedQuestionNo)].name}</p>}
+          </> : <>
+            {(activeQuestion || pausedQuestion) && <>
+              <div className="host-timer">{pausedQuestion ? <Timer remainingMs={taskRemainingMs} size="big" /> : <Timer endsAt={meta.endsAt} size="big" />}</div>
+              <div role="progressbar" aria-label="Tid att på oppgåva" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(taskTimePercent)} className="host-progress"><div style={{ width: `${taskTimePercent}%`, height: "100%", background: taskTimePercent <= 20 ? "#a8342c" : "#25805d", transition: "width .2s linear" }} /></div>
+              <div className="host-actions">
+                {activeQuestion ? <button type="button" className="host-secondary" onClick={() => pauseTask(selectedQuestionNo)} disabled={busy}>Pause tida</button> : <button type="button" className="host-primary" onClick={() => resumeTask(selectedQuestionNo)} disabled={busy}>Hald fram</button>}
+                <button type="button" className="host-secondary" onClick={() => startTask(selectedQuestionNo)} disabled={busy}>Start tida på nytt</button>
+                <button type="button" className="host-danger" onClick={() => stopTask(selectedQuestionNo)} disabled={busy}>Avslutt oppgåva</button>
+              </div>
+            </>}
+            <div className="host-correct"><h2>Har svart rett ({correctAnswers.length})</h2>
+              {correctAnswers.map(({ key, result, place }) => <div key={key} className="host-correct-row">{place}. {result.name}</div>)}
+              {correctAnswers.length === 0 && <p>Ingen har svart rett enno.</p>}
+            </div>
+          </>}
+          {actionError && <p role="alert" className="host-error">{actionError}</p>}
+          {meta.completedQuestions?.[String(selectedQuestionNo)] && <button type="button" className="host-primary host-score-button" onClick={() => setHostView("scoreboard")} disabled={busy}>Poengtavle <ArrowRight size={18} aria-hidden="true" /></button>}
+        </div> : <div className="host-stage-content host-scoreboard">
+          <section className="santa-list santa-list--results" aria-labelledby="task-score-title">
+            <p className="santa-list-eyebrow">Oppgåve {selectedQuestionNo}</p>
+            <h1 id="task-score-title">Snille born</h1>
+            {questionScoreboard.map((player, index) => <div className="host-score-row" key={player.key}><span><b className="santa-list-rank">{index + 1}.</b> {player.name}</span><strong>{player.taskScore}</strong></div>)}
+            {questionScoreboard.length === 0 && <p className="santa-list-empty">Lista er tom enno.</p>}
+          </section>
+          {actionError && <p role="alert" className="host-error">{actionError}</p>}
+          <div className="host-actions host-score-actions">
+            <button type="button" className="host-secondary" onClick={() => resetTask(selectedQuestionNo)} disabled={busy || Boolean(doorTransition)}>Tilbakestill</button>
+            <button type="button" className="host-primary" onClick={closeDoor} disabled={busy || Boolean(doorTransition)}>Neste <ArrowRight size={18} aria-hidden="true" /></button>
+          </div>
+        </div>}
+      </div> : null}
 
       {qrOpen && <div role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setQrOpen(false); }} style={{ position: "fixed", inset: 0, zIndex: 5, display: "grid", placeItems: "center", padding: 16, background: "rgba(18,30,26,.48)" }}>
-        <section role="dialog" aria-modal="true" aria-labelledby="join-qr-title" style={{ width: "min(100%, 340px)", padding: 20, background: "#fff", borderRadius: 6, boxShadow: "0 20px 60px rgba(0,0,0,.2)", textAlign: "center" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-            <h2 id="join-qr-title" style={{ margin: 0, fontSize: 18 }}>Bli med i spelet</h2>
-            <button type="button" onClick={() => setQrOpen(false)} style={secondary}>Lukk</button>
-          </div>
-          <img style={{ display: "block", width: 240, height: 240, maxWidth: "100%", margin: "16px auto 0", border: "1px solid #ddd", borderRadius: 4 }} src={qrUrl(joinLink)} alt="QR-kode for å bli med i spelet" />
+        <section role="dialog" aria-modal="true" aria-labelledby="join-qr-title" style={{ width: "min(100%, 340px)", padding: 20, background: "#fff", borderRadius: 6, textAlign: "center" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}><h2 id="join-qr-title" style={{ margin: 0, fontSize: 18 }}>Bli med i spelet</h2><button type="button" onClick={() => setQrOpen(false)} style={secondary}>Lukk</button></div>
+          <img style={{ display: "block", width: 240, height: 240, maxWidth: "100%", margin: "16px auto 0" }} src={qrUrl(joinLink)} alt="QR-kode for å bli med i spelet" />
           <p style={{ margin: "6px 0 0", fontSize: 13 }}><a href={joinLink} target="_blank" rel="noreferrer" style={{ color: "#000" }}>eller trykk her</a></p>
         </section>
       </div>}
-
-      {selectedQuestion && selectedQuestionNo && <div
-        role="presentation"
-        onMouseDown={event => { if (event.target === event.currentTarget) setSelectedQuestionNo(null); }}
-        style={{ position: "fixed", inset: 0, zIndex: 4, display: "grid", placeItems: "center", padding: 16, background: "rgba(18,30,26,.48)" }}
-      >
-        <section role="dialog" aria-modal="true" aria-labelledby="task-dialog-title" style={{ width: "min(100%, 700px)", maxHeight: "90vh", overflowY: "auto", padding: 28, background: "#fff", borderRadius: 6, boxShadow: "0 20px 60px rgba(0,0,0,.2)" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-            <p style={{ margin: 0, color: "#637068" }}>Oppgåve {selectedQuestionNo}</p>
-            <button type="button" style={secondary} onClick={() => setSelectedQuestionNo(null)}>Lukk</button>
-          </div>
-          <h1 id="task-dialog-title" style={{ margin: "18px 0 24px", fontSize: 32, lineHeight: 1.2 }}>{selectedQuestion.text}</h1>
-
-          {questionImages[String(selectedQuestionNo - 1)] && <img src={questionImages[String(selectedQuestionNo - 1)]} alt={`Bilete til oppgåve ${selectedQuestionNo}`} style={{ display: "block", height: 200, width: "auto", maxWidth: "100%", objectFit: "contain", margin: "0 auto 24px" }} />}
-
-          {selectedQuestion.type === "buzzer" ? <>
-            {activeQuestion ? <>
-              {meta.buzzes?.[String(selectedQuestionNo)] ? <>
-                <p role="status" className="buzzer-player-name">{meta.buzzes[String(selectedQuestionNo)].name}</p>
-                <div style={{ display: "flex", justifyContent: "center", gap: 8, flexWrap: "wrap" }}>
-                  <button type="button" style={button} onClick={() => judgeBuzz(selectedQuestionNo, "approve")} disabled={busy}>Godkjenn</button>
-                  <button type="button" style={danger} onClick={() => judgeBuzz(selectedQuestionNo, "reject")} disabled={busy}>Underkjenn</button>
-                  <button type="button" style={secondary} onClick={() => judgeBuzz(selectedQuestionNo, "continue")} disabled={busy}>Fortsett</button>
-                </div>
-              </> : <>
-                <p role="status">Ventar på første trykk.</p>
-                <button type="button" style={danger} onClick={() => stopTask(selectedQuestionNo)} disabled={busy}>Avslutt oppgåva</button>
-              </>}
-            </> : <button type="button" style={button} onClick={() => startTask(selectedQuestionNo)} disabled={busy}>Start oppgåva</button>}
-            {meta.buzzes?.[String(selectedQuestionNo)]?.points !== undefined && <p role="status" className="buzzer-player-name"><span style={{ textTransform: "none" }}>Klart av </span>{meta.buzzes[String(selectedQuestionNo)].name}</p>}
-          </> : activeQuestion || pausedQuestion ? <>
-            <p style={{ margin: "0 0 8px", color: activeQuestion ? "#155b4c" : "#8a6413", fontWeight: 700 }}>{activeQuestion ? "Oppgåva er aktiv" : "Oppgåva er pausa"}</p>
-            <div style={{ display: "flex", justifyContent: "center", padding: "14px 0 18px" }}>
-              {pausedQuestion
-                ? <Timer remainingMs={taskRemainingMs} size="big" />
-                : <Timer endsAt={meta.endsAt} size="big" />}
-            </div>
-            <div
-              role="progressbar"
-              aria-label="Tid att på oppgåva"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(taskTimePercent)}
-              style={{ height: 12, overflow: "hidden", borderRadius: 6, background: "#e2e8e3" }}
-            >
-              <div style={{ width: `${taskTimePercent}%`, height: "100%", background: taskTimePercent <= 20 ? "#a8342c" : "#25805d", transition: "width .2s linear" }} />
-            </div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 18 }}>
-              {activeQuestion
-                ? <button type="button" style={secondary} onClick={() => pauseTask(selectedQuestionNo)} disabled={busy}>Pause tida</button>
-                : <button type="button" style={button} onClick={() => resumeTask(selectedQuestionNo)} disabled={busy}>Hald fram</button>}
-              <button type="button" style={secondary} onClick={() => startTask(selectedQuestionNo)} disabled={busy}>Start tida på nytt</button>
-              <button type="button" style={danger} onClick={() => stopTask(selectedQuestionNo)} disabled={busy}>Avslutt oppgåva</button>
-            </div>
-          </> : <button type="button" style={button} onClick={() => startTask(selectedQuestionNo)} disabled={busy}>
-            Start oppgåva
-          </button>}
-
-          {actionError && <p role="alert" style={{ color: "#a8342c" }}>{actionError}</p>}
-          {selectedQuestion.type !== "buzzer" && <><h2 style={{ margin: "28px 0 8px", fontSize: 19 }}>Har svart rett ({correctAnswers.length})</h2>
-          {correctAnswers.map(({ key, result, place }) => (
-            <div key={key} style={{ padding: "11px 0", borderTop: "1px solid #e1e5e0" }}>
-              <span>{place}. {result.name}</span>
-            </div>
-          ))}
-          {correctAnswers.length === 0 && <p style={{ color: "#637068" }}>Ingen har svart rett enno.</p>}
-          </>}
-        </section>
-      </div>}
-
-      <div style={{ width: "min(100%, 1200px)", margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 390px), 1fr))", gap: 18, alignItems: "start" }}>
-        <section className="festive-panel" style={panel}>
-          <h2 style={{ margin: "0 0 4px" }}>Poengtavle</h2>
-          <p style={{ margin: "0 0 12px", color: "#637068" }}>{playerList.length} spelarar</p>
-          {scoreboard.map((player, index) => (
-            <div key={player.key} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "12px 0", borderTop: "1px solid #e1e5e0" }}>
-              <span>{index + 1}. {player.name}</span><strong>{player.score} poeng</strong>
-            </div>
-          ))}
-          {playerList.length === 0 && <p>Ingen spelarar enno.</p>}
-        </section>
-
-        <section className="festive-panel" style={panel}>
-          <h2 style={{ margin: "0 0 4px" }}>Oppgåver</h2>
-          <div>
-            {questions.map((question, index) => {
-              const questionNo = index + 1;
-              const isActive = meta.activeQuestionNo === questionNo && meta.activeQuestionStatus === "active";
-                const isPaused = meta.activeQuestionNo === questionNo && meta.activeQuestionStatus === "paused";
-              const isFinished = Boolean(meta.completedQuestions?.[String(questionNo)]);
-              const isComplete = isFinished && (question.type === "buzzer"
-                ? meta.buzzes?.[String(questionNo)]?.points !== undefined
-                : Object.keys(meta.taskResults?.[String(questionNo)] || {}).length > 0);
-                const timedOut = isActive && now !== null && Boolean(meta.endsAt && now >= meta.endsAt);
-              return (
-                <button key={questionNo} type="button" onClick={() => setSelectedQuestionNo(questionNo)} style={{ display: "flex", width: "100%", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "14px 0", border: 0, borderTop: "1px solid #e1e5e0", background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" }}>
-                  <span><strong style={{ display: "block" }}>Oppgåve {questionNo}</strong><span style={{ color: "#637068" }}>{question.text}</span></span>
-                    <strong style={{ flex: "0 0 auto", color: isActive ? timedOut ? "#a8342c" : "#155b4c" : isPaused ? "#8a6413" : isComplete ? "#237044" : "#637068", fontSize: 13 }}>{isActive ? timedOut ? "Tida er ute" : "Aktiv" : isPaused ? "Pausa" : isComplete ? "Fullført" : isFinished ? "Avslutta" : "Ikkje starta"}</strong>
-                </button>
-              );
-            })}
-            {questions.length === 0 && <p>Spelet har ingen oppgåver.</p>}
-          </div>
-        </section>
-      </div>
     </main>
   );
 }

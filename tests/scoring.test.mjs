@@ -1,11 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buzzerDecisionUpdates, pointsByPlayer, questionResetUpdates, rankPlayerTotals, rankTaskResults, totalPointsForPlayer } from "../src/scoring.ts";
+import { buzzerDecisionUpdates, completedQuestionResetUpdates, pointsByPlayer, questionResetUpdates, rankPlayerTotals, rankTaskResults, totalPointsForPlayer } from "../src/scoring.ts";
 
 test("starting either question type clears its results only", () => {
   assert.deepEqual(questionResetUpdates(3), { "taskResults/3": null });
   assert.deepEqual(questionResetUpdates(3, "order"), { "taskResults/3": null });
   assert.deepEqual(questionResetUpdates(3, "buzzer"), { "taskResults/3": null, "buzzes/3": null });
+});
+
+test("resetting a completed question preserves a different active question", () => {
+  assert.deepEqual(completedQuestionResetUpdates(3, 4), {
+    "taskResults/3": null, "buzzes/3": null, "completedQuestions/3": null
+  });
+  assert.deepEqual(completedQuestionResetUpdates(3, 3), {
+    "taskResults/3": null, "buzzes/3": null, "completedQuestions/3": null,
+    activeQuestionNo: null, activeQuestionKey: null, activeQuestionAttempt: null,
+    activeQuestionStatus: null, activeQuestionType: null, pausedRemainingMs: null,
+    endsAt: null, answer: null
+  });
 });
 
 test("ordering questions retain their placement scores", () => {

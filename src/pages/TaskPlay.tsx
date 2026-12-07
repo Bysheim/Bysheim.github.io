@@ -16,7 +16,7 @@ function shuffledNumbers(count: number) {
   return numbers;
 }
 
-export default function TaskPlay({ gameId, meta, questionNo, playerKey, playerUid, playerName, results, onBack }: {
+export default function TaskPlay({ gameId, meta, questionNo, playerKey, playerUid, playerName, results }: {
   gameId: string;
   meta: GameMeta;
   questionNo: number;
@@ -24,7 +24,6 @@ export default function TaskPlay({ gameId, meta, questionNo, playerKey, playerUi
   playerUid: string;
   playerName: string;
   results: Record<string, Record<string, TaskResult>>;
-  onBack: () => void;
 }) {
   const question: GameQuestion | undefined = meta.questions?.[questionNo - 1];
   const [cards, setCards] = useState<number[]>(() => shuffledNumbers(question?.routes || 0));
@@ -119,35 +118,31 @@ export default function TaskPlay({ gameId, meta, questionNo, playerKey, playerUi
 
   if (!question) return <p role="alert">Fann ikkje oppgåva.</p>;
 
-  const cardStyle: React.CSSProperties = { maxWidth: 620, margin: "0 auto", padding: 22, background: "#fff", borderRadius: 6, boxShadow: "0 6px 24px rgba(28,45,38,.08)", fontFamily: "system-ui, sans-serif" };
-
   return (
-    <section className="festive-panel task-panel" style={cardStyle}>
-      <button type="button" onClick={onBack} style={{ border: 0, padding: 0, background: "transparent", color: "#155b4c", cursor: "pointer" }}>Alle oppgåver</button>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 16 }}>
-        <p style={{ margin: 0, color: "#66736b" }}>Oppgåve {questionNo}</p>
+    <section className="player-task">
+      <div className="player-task-header">
+        <p className="stage-eyebrow">Oppgåve {questionNo} · {question.type === "buzzer" ? "Trykknapp" : "Talrekkjefølgje"}</p>
         {isActive && question.type !== "buzzer" && <Timer endsAt={meta.endsAt} size="small" />}
       </div>
-      <h1 style={{ fontSize: 24 }}>{question.text}</h1>
+      <h1 className="host-task-title">{question.text}</h1>
 
       {question.type === "buzzer" ? <>
         {press ? <p role="status" className="buzzer-player-name">{press.points !== undefined && <span style={{ textTransform: "none" }}>Klart av </span>}{press.name}</p> : !isActive && <p role="status">Oppgåva er ikkje aktiv.</p>}
         {isActive && press?.points === undefined && <button type="button" className="buzzer-button" disabled={unavailable || Boolean(press)} onClick={pressBuzzer}>{saving ? "Registrerer…" : "Trykk!"}</button>}
         {message && <p role="status">{message}</p>}
-      </> : result ? <p role="status" style={{ padding: 14, background: "#e4f2e9", color: "#205b38" }}>{playerStanding ? `Du kom på ${playerStanding.place}. plass og fekk ${playerStanding.points} poeng.` : "Du har svart rett."}</p> : (
+      </> : result ? <p role="status" className="player-feedback">{playerStanding ? `Du kom på ${playerStanding.place}. plass og fekk ${playerStanding.points} poeng.` : "Du har svart rett."}</p> : (
         <>
-          {!isActive && <p style={{ padding: 12, background: "#f1f3ef", color: "#59665e" }}>Du kan sjå oppgåva, men du kan berre svare medan verten har starta henne.</p>}
-          {isPaused && <p style={{ padding: 12, background: "#fff1dc", color: "#694811" }}>Oppgåva er pausa. Vent på at verten held fram.</p>}
-          {expired && <p role="status" style={{ padding: 12, background: "#fff1dc", color: "#694811" }}>Tida er ute. Vent på at verten startar oppgåva på nytt.</p>}
-          <h2 style={{ margin: "22px 0 10px", fontSize: 16 }}>Dra tala til rett rekkjefølgje</h2>
-          <NumberOrder
-            label={`Talrekkje for oppgåve ${questionNo}`}
-            values={cards}
-            onChange={next => { setCards(next); setMessage(""); }}
-            disabled={unavailable}
-          />
-          {message && <p role="status" style={{ minHeight: 24, color: message.startsWith("Rett") ? "#205b38" : "#a8342c" }}>{message}</p>}
-          <button type="button" disabled={unavailable} onClick={submitAnswer} style={{ marginTop: 24, padding: "12px 20px", border: 0, borderRadius: 4, background: unavailable ? "#adb6b0" : "#155b4c", color: "#fff", fontSize: 16, fontWeight: 600, cursor: unavailable ? "default" : "pointer" }}>
+          {isPaused && <p role="status" className="player-feedback">Oppgåva er pausa. Vent på at verten held fram.</p>}
+          {expired && <p role="status" className="player-feedback">Tida er ute. Vent på verten.</p>}
+          <h2 className="player-order-heading">Dra tala til rett rekkjefølgje</h2>
+          <div className="player-order"><NumberOrder
+              label={`Talrekkje for oppgåve ${questionNo}`}
+              values={cards}
+              onChange={next => { setCards(next); setMessage(""); }}
+              disabled={unavailable}
+            /></div>
+          {message && <p role="status" className="player-feedback">{message}</p>}
+          <button type="button" className="host-white-button player-submit" disabled={unavailable} onClick={submitAnswer}>
             {saving ? "Sender…" : "Send svar"}
           </button>
         </>
