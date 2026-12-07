@@ -7,11 +7,29 @@ import type { GameMeta, GameQuestion } from "../firebase";
 import { useAuth, randomHandle, nynorskError } from "../util";
 import NumberOrder from "../components/NumberOrder";
 import LoadingScreen from "../components/LoadingScreen";
-import { ImagePlus } from "lucide-react";
+import { GripVertical, ImagePlus } from "lucide-react";
+import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
+import type { DragEndEvent } from "@dnd-kit/core";
+import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 
 const sequence = (count: number) => Array.from({ length: count }, (_, index) => index + 1);
-type EditorQuestion = GameQuestion & { image?: string };
-const emptyQuestion = (): EditorQuestion => ({ text: "", routes: 4, durationSec: 60, answer: sequence(4) });
+let nextQuestionId = 0;
+type EditorQuestion = GameQuestion & { editorId: string; image?: string; collapsed?: boolean };
+const emptyQuestion = (): EditorQuestion => ({ editorId: String(++nextQuestionId), text: "", routes: 4, durationSec: 60, answer: sequence(4) });
+
+function SortableQuestion({ id, index, disabled, children }: {
+  id: string;
+  index: number;
+  disabled: boolean;
+  children: (handle: React.ReactNode) => React.ReactNode;
+}) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id, disabled });
+  const handle = <button type="button" ref={setActivatorNodeRef} {...attributes} {...listeners} aria-label={`Flytt spørsmål ${index + 1}`} title="Flytt spørsmål" onClick={event => event.stopPropagation()} style={{ display: "grid", placeItems: "center", flex: "0 0 36px", width: 36, height: 36, padding: 0, border: 0, background: "transparent", color: "#67756d", cursor: disabled ? "default" : "grab", touchAction: "none" }}>
+    <GripVertical size={20} aria-hidden="true" />
+  </button>;
+  return <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.6 : 1, position: "relative", zIndex: isDragging ? 1 : undefined }}>{children(handle)}</div>;
+}
 
 export default function GameEditor() {
   const { handle } = useParams();
@@ -25,6 +43,10 @@ export default function GameEditor() {
   const [saving, setSaving] = useState(false);
   const [readingImage, setReadingImage] = useState(false);
   const [error, setError] = useState("");
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
 
   useEffect(() => {
     if (user === undefined) return;
@@ -59,6 +81,7 @@ export default function GameEditor() {
           setTitle(game.title || "");
           setQuestions(game.questions?.length
             ? game.questions.map((question, index) => ({
+              editorId: String(++nextQuestionId),
               ...question,
               image: images[String(index)],
               answer: Array.from({ length: question.routes }, (_, slotIndex) => Array.isArray(question.answer) ? question.answer[slotIndex] || slotIndex + 1 : slotIndex + 1)
@@ -88,6 +111,15 @@ export default function GameEditor() {
     }));
   }
 
+  function reorderQuestions(event: DragEndEvent) {
+    if (!event.over || event.active.id === event.over.id) return;
+    setQuestions(current => {
+      const from = current.findIndex(question => question.editorId === event.active.id);
+      const to = current.findIndex(question => question.editorId === event.over?.id);
+      return from < 0 || to < 0 ? current : arrayMove(current, from, to);
+    });
+  }
+
   async function selectImage(index: number, file: File | undefined) {
     if (!file) return;
     if (!file.type.startsWith("image/") || file.size > 20 * 1024 * 1024) {
@@ -105,10 +137,8 @@ export default function GameEditor() {
         canvas.height = Math.max(1, Math.round(bitmap.height * scale));
         const context = canvas.getContext("2d");
         if (!context) throw new Error("Kunne ikkje handsame biletet.");
-        context.fillStyle = "#fff";
-        context.fillRect(0, 0, canvas.width, canvas.height);
         context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        updateQuestion(index, { image: canvas.toDataURL("image/jpeg", 0.85) });
+        updateQuestion(index, { image: canvas.toDataURL("image/webp", 0.85) });
       } finally {
         bitmap.close();
       }
@@ -124,7 +154,7 @@ export default function GameEditor() {
     if (saving || readingImage || (handle && !originalMeta)) return;
     setError("");
     const cleanTitle = title.trim();
-    const cleanQuestions = questions.map(({ image: _image, ...question }) => ({ ...question, text: question.text.trim(), answer: [...question.answer] }));
+    const cleanQuestions = questions.map(({ editorId: _editorId, image: _image, collapsed: _collapsed, ...question }) => ({ ...question, text: question.text.trim(), answer: [...question.answer] }));
     const images = Object.fromEntries(questions.flatMap((question, index) => question.image ? [[String(index), question.image]] : []));
     if (!cleanTitle) {
       setError("Skriv inn eit namn på spelet.");
@@ -226,19 +256,27 @@ export default function GameEditor() {
             </div>
           </div>
 
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => setQuestions(current => current.map(question => ({ ...question, collapsed: true })))} onDragEnd={reorderQuestions}>
+          <SortableContext items={questions.map(question => question.editorId)} strategy={verticalListSortingStrategy}>
           {questions.map((question, index) => (
-            <section key={index} style={{ marginTop: 16, padding: "18px 0 22px", borderBottom: "1px solid #cbd2ca" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-                <h3 style={{ margin: 0, fontSize: 17 }}>Spørsmål {index + 1}</h3>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <button type="button" disabled={readingImage} onClick={() => setQuestions(current => current.filter((_, currentIndex) => currentIndex !== index))} aria-label={`Fjern spørsmål ${index + 1}`} style={{ border: 0, background: "transparent", color: "#a8342c", cursor: "pointer" }}>Fjern</button>
-                </div>
+            <SortableQuestion key={question.editorId} id={question.editorId} index={index} disabled={readingImage || saving}>
+            {dragHandle => <section style={{ marginTop: 16, padding: "18px 0 22px", borderBottom: "1px solid #cbd2ca" }}>
+              <div onClick={() => updateQuestion(index, { collapsed: !question.collapsed })} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, cursor: "pointer" }}>
+                {dragHandle}
+                <button type="button" aria-expanded={!question.collapsed} aria-controls={`question-details-${index}`} style={{ flex: 1, padding: 0, border: 0, background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" }}>
+                  <span style={{ display: "block", fontFamily: '"DM Serif Display", Georgia, serif', fontSize: 17 }}>Spørsmål {index + 1}</span>
+                  <span style={{ display: "block", marginTop: 6, color: "#67756d", fontSize: 13, overflowWrap: "anywhere" }}>
+                    {question.type === "buzzer" ? "Trykknapp" : "Talrekkjefølgje"}
+                    {question.text && <> · {Array.from(question.text).slice(0, 30).join("")}{Array.from(question.text).length > 30 ? "..." : ""}</>}
+                  </span>
+                </button>
+                <button type="button" disabled={readingImage} onClick={event => { event.stopPropagation(); setQuestions(current => current.filter((_, currentIndex) => currentIndex !== index)); }} aria-label={`Fjern spørsmål ${index + 1}`} style={{ border: 0, background: "transparent", color: "#a8342c", cursor: "pointer" }}>Fjern</button>
               </div>
-              <p style={{ margin: "6px 0 0", color: "#67756d", fontSize: 13 }}>{question.type === "buzzer" ? "Trykknapp" : "Talrekkjefølgje"}</p>
+              <div id={`question-details-${index}`} hidden={question.collapsed}>
               <div style={{ marginTop: 16 }}>
                 <h4 style={{ margin: "0 0 6px", fontSize: 14, fontWeight: 600 }}>Bilete</h4>
-                {question.image ? <button type="button" disabled={readingImage} aria-label={`Fjern bilete frå spørsmål ${index + 1}`} title="Fjern bilete" onClick={() => { if (window.confirm("Er du sikker på at du vil fjerne biletet?")) updateQuestion(index, { image: undefined }); }} style={{ display: "block", width: "min(100%, 200px)", padding: 0, border: 0, background: "transparent", cursor: "pointer" }}>
-                  <img src={question.image} alt={`Bilete til spørsmål ${index + 1}`} style={{ display: "block", width: "100%", aspectRatio: "1", objectFit: "contain", background: "#f2f4ef" }} />
+                {question.image ? <button type="button" disabled={readingImage} aria-label={`Fjern bilete frå spørsmål ${index + 1}`} title="Fjern bilete" onClick={() => { if (window.confirm("Er du sikker på at du vil fjerne biletet?")) updateQuestion(index, { image: undefined }); }} style={{ display: "block", maxWidth: "100%", padding: 0, border: 0, background: "transparent", cursor: "pointer" }}>
+                  <img src={question.image} alt={`Bilete til spørsmål ${index + 1}`} style={{ display: "block", height: 200, width: "auto", maxWidth: "100%", objectFit: "contain", objectPosition: "left center" }} />
                 </button> : <label className="question-image-picker" title="Legg til bilete">
                   <ImagePlus size={19} aria-hidden="true" />
                   <input type="file" accept="image/*" aria-label={`Legg til bilete for spørsmål ${index + 1}`} disabled={readingImage} onChange={event => { void selectImage(index, event.target.files?.[0]); event.target.value = ""; }} />
@@ -284,8 +322,12 @@ export default function GameEditor() {
                 />
               </fieldset>
               </>}
-            </section>
+              </div>
+            </section>}
+            </SortableQuestion>
           ))}
+          </SortableContext>
+          </DndContext>
 
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 10, marginTop: 20 }}>
             <button type="button" style={primary} onClick={() => setQuestions(current => [...current, emptyQuestion()])}>Ny talrekkjefølgje</button>

@@ -309,7 +309,7 @@ export default function GameAdmin() {
           </div>
           <h1 id="task-dialog-title" style={{ margin: "18px 0 24px", fontSize: 32, lineHeight: 1.2 }}>{selectedQuestion.text}</h1>
 
-          {questionImages[String(selectedQuestionNo - 1)] && <img src={questionImages[String(selectedQuestionNo - 1)]} alt={`Bilete til oppgåve ${selectedQuestionNo}`} style={{ display: "block", width: "min(100%, 420px, 55vh)", aspectRatio: "1", objectFit: "contain", margin: "0 auto 24px", background: "#f2f4ef" }} />}
+          {questionImages[String(selectedQuestionNo - 1)] && <img src={questionImages[String(selectedQuestionNo - 1)]} alt={`Bilete til oppgåve ${selectedQuestionNo}`} style={{ display: "block", height: 200, width: "auto", maxWidth: "100%", objectFit: "contain", margin: "0 auto 24px" }} />}
 
           {selectedQuestion.type === "buzzer" ? <>
             {activeQuestion ? <>
