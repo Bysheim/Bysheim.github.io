@@ -34,7 +34,11 @@ export default function PlayerSoundRecorder({ value, onChange, disabled }: {
       return;
     }
     setRequesting(true);
-    previewRef.current?.pause();
+    if (previewRef.current) {
+      previewRef.current.pause();
+      previewRef.current.removeAttribute("src");
+      previewRef.current.load();
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!mountedRef.current) {
@@ -68,7 +72,7 @@ export default function PlayerSoundRecorder({ value, onChange, disabled }: {
         if (recorderRef.current === recorder) recorderRef.current = null;
         if (!mountedRef.current) return;
         setRecording(false);
-        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        const blob = new Blob(chunks, { type: recorder.mimeType || chunks.find(chunk => chunk.type)?.type || "audio/webm" });
         if (failed || !completed || !blob.size || blob.size > 250000) {
           setError("Kunne ikkje lagre opptaket. Prøv igjen.");
           return;
@@ -84,7 +88,7 @@ export default function PlayerSoundRecorder({ value, onChange, disabled }: {
         reader.readAsDataURL(blob);
       };
       onChange("");
-      recorder.start();
+      recorder.start(250);
       setRecording(true);
     } catch {
       streamRef.current?.getTracks().forEach(track => track.stop());
