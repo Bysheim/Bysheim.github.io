@@ -78,7 +78,7 @@ section[role="dialog"] h1, section[role="dialog"] h2 { overflow-wrap: anywhere; 
 .host-title-row .host-game-title { margin: 0; }
 .host-qr-button { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: #155b4c; cursor: pointer; }
 .host-qr-button:hover { background: #dcebe1; }
-.host-experience { height: 100vh; height: 100dvh; overflow: hidden; color: #20352d; }
+.host-experience { height: 100vh; height: 100dvh; overflow: hidden; color: #20352d; isolation: isolate; }
 #root > main.host-experience, #root > main.game-page.game-lobby, #root > main.player-page, #root:has(> .join-form) { background: linear-gradient(rgba(15, 45, 37, .82), rgba(15, 45, 37, .82)), url('/christmas.jpg') center / cover fixed no-repeat !important; }
 .calendar-screen { height: 100%; overflow-y: auto; scrollbar-gutter: stable; padding: 28px 28px 70px; color: #fff; }
 .calendar-header { display: flex; justify-content: space-between; align-items: center; max-width: 1180px; margin: 0 auto; }
@@ -154,7 +154,6 @@ section[role="dialog"] h1, section[role="dialog"] h2 { overflow-wrap: anywhere; 
 .host-countdown--starting { font-size: 30px; }
 .host-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; }
 .host-stage-content { width: min(100%, 700px); margin: 0 auto; text-align: center; }
-.task-music-toggle { min-width: 44px; padding: 10px; }
 .host-stage-content .stage-eyebrow { color: #e6c982; }
 .host-task-title { margin: 14px 0 24px; font-size: 36px; line-height: 1.2; overflow-wrap: anywhere; }
 .host-task-image { display: block; height: 200px; width: auto; max-width: 100%; object-fit: contain; margin: 0 auto 24px; }
@@ -176,7 +175,7 @@ section[role="dialog"] h1, section[role="dialog"] h2 { overflow-wrap: anywhere; 
 .host-score-row > :first-child { text-align: left; overflow-wrap: anywhere; }
 .host-score-actions { margin-top: 32px; }
 .player-experience { height: 100vh; height: 100dvh; overflow-y: auto; scrollbar-gutter: stable; padding: 40px 20px; color: #fff; }
-.player-screen { display: grid; align-items: center; min-height: 100%; width: min(100%, 700px); margin: 0 auto; }
+.player-screen { display: grid; align-items: center; min-height: 100%; width: min(100%, 700px); margin: 0 auto; isolation: isolate; }
 .player-waiting, .player-task { width: 100%; text-align: center; }
 .player-countdown { text-align: center; }
 .player-waiting .stage-eyebrow, .player-task .stage-eyebrow { color: #e6c982; }
@@ -211,6 +210,7 @@ section[role="dialog"] h1, section[role="dialog"] h2 { overflow-wrap: anywhere; 
 .player-finale { position: relative; isolation: isolate; text-align: center; }
 .player-finale .player-standing { margin-bottom: 0; }
 .fireworks { position: absolute; inset: -100px -20px; overflow: hidden; z-index: -1; pointer-events: none; }
+.task-celebration-fireworks { position: fixed; inset: 0; z-index: -1; }
 .fireworks span { position: absolute; width: 5px; height: 5px; border-radius: 50%; color: #f3cf75; background: currentColor; box-shadow: 0 -45px, 32px -32px, 45px 0, 32px 32px, 0 45px, -32px 32px, -45px 0, -32px -32px; animation: firework 2.4s ease-out infinite; }
 .fireworks span:nth-child(1) { left: 18%; top: 24%; }
 .fireworks span:nth-child(2) { right: 18%; top: 35%; color: #f2a4a0; animation-delay: .8s; }

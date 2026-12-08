@@ -11,6 +11,10 @@ export function finaleRevealDelay(place: number): number {
   return 7500;
 }
 
+export function taskCelebrationVisible(celebration: { startedAt: number } | null | undefined, now: number | null): boolean {
+  return Boolean(celebration && now !== null && now >= celebration.startedAt && now < celebration.startedAt + finaleRevealDelay(1));
+}
+
 export function playerGameEnded(game: Pick<GameMeta, "phase" | "handle"> | null, handle: string | undefined, handleExists: boolean): boolean {
   return !game || game.phase === "ended" || game.handle !== handle || !handleExists;
 }

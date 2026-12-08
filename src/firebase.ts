@@ -64,6 +64,7 @@ export interface GameMeta {
   activeQuestionType?: "order" | "buzzer";
   countdown?: { questionNo: number; startedAt: number };
   finale?: { startedAt: number; players: Record<string, { name: string; place: number; points: number }> };
+  taskCelebration?: { startedAt: number; questionNo: number; attempt?: string };
   pausedRemainingMs?: number;
   completedQuestions?: Record<string, boolean>;
   buzzes?: Record<string, BuzzerPress>;

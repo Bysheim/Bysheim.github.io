@@ -5,7 +5,7 @@ import { lsGet, lsDel, nameKey, getDeviceId, useAuth, useServerNow } from "../ut
 import TaskPlay from "./TaskPlay";
 import InactiveGame from "./InactiveGame";
 import { rankPlayerTotals } from "../scoring";
-import { countdownSeconds, finaleRevealDelay, playerGameEnded, visiblePlayerQuestion } from "../playerView";
+import { countdownSeconds, finaleRevealDelay, playerGameEnded, taskCelebrationVisible, visiblePlayerQuestion } from "../playerView";
 import LoadingScreen from "../components/LoadingScreen";
 
 export default function Lobby() {
@@ -112,9 +112,11 @@ export default function Lobby() {
   const totalPoints = totalStanding?.points || 0;
   const finalePlayer = meta.finale?.players?.[myKey];
   const finaleRevealed = finalePlayer && meta.finale && now !== null && now >= meta.finale.startedAt + finaleRevealDelay(finalePlayer.place);
+  const showTaskFireworks = taskCelebrationVisible(meta.taskCelebration, now);
   return (
     <main className="player-page player-experience">
       <div className="player-screen">
+        {showTaskFireworks && !meta.finale && <div className="fireworks task-celebration-fireworks" aria-hidden="true"><span /><span /><span /></div>}
         {meta.phase === "active" && meta.finale ? (
           <section className="player-finale" aria-live="polite">
             {finaleRevealed && finalePlayer ? <>

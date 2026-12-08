@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buzzerDecisionUpdates, completedQuestionResetUpdates, pointsByPlayer, questionResetUpdates, rankPlayerTotals, rankTaskResults, totalPointsForPlayer } from "../src/scoring.ts";
+import { allPlayersAnswered, buzzerDecisionUpdates, completedQuestionResetUpdates, pointsByPlayer, questionResetUpdates, rankPlayerTotals, rankTaskResults, totalPointsForPlayer } from "../src/scoring.ts";
+
+test("an order task is complete only after every player answers in the current attempt", () => {
+  const results = {
+    first: { uid: "one", name: "One", completedAt: 100, attempt: "current" },
+    second: { uid: "two", name: "Two", completedAt: 200, attempt: "current" }
+  };
+  assert.equal(allPlayersAnswered(["first", "second"], results, "current"), true);
+  assert.equal(allPlayersAnswered(["first", "third"], results, "current"), false);
+  assert.equal(allPlayersAnswered(["first", "second"], { ...results, second: { ...results.second, attempt: "old" } }, "current"), false);
+  assert.equal(allPlayersAnswered([], results, "current"), false);
+});
 
 test("starting either question type clears its results only", () => {
   assert.deepEqual(questionResetUpdates(3), { "taskResults/3": null });

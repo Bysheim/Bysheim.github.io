@@ -1,12 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countdownSeconds, finaleRevealDelay, playerGameEnded, visiblePlayerQuestion } from "../src/playerView.ts";
+import { countdownSeconds, finaleRevealDelay, playerGameEnded, taskCelebrationVisible, visiblePlayerQuestion } from "../src/playerView.ts";
 
 test("finale reveals third, second and first before other places", () => {
   assert.equal(finaleRevealDelay(3), 0);
   assert.equal(finaleRevealDelay(2), 2500);
   assert.equal(finaleRevealDelay(1), 5000);
   assert.equal(finaleRevealDelay(4), 7500);
+});
+
+test("task celebration is visible for five seconds from server time", () => {
+  const celebration = { startedAt: 10000 };
+  assert.equal(taskCelebrationVisible(celebration, 9999), false);
+  assert.equal(taskCelebrationVisible(celebration, 10000), true);
+  assert.equal(taskCelebrationVisible(celebration, 14999), true);
+  assert.equal(taskCelebrationVisible(celebration, 15000), false);
+  assert.equal(taskCelebrationVisible(celebration, null), false);
 });
 
 test("player exit distinguishes ending a game from removing a player", () => {

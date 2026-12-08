@@ -45,6 +45,13 @@ export function rankTaskResults(results: Record<string, TaskResult>) {
     .map(([key, result], index) => ({ key, result, place: index + 1, points: result.points ?? pointsForPlace(index + 1) }));
 }
 
+export function allPlayersAnswered(playerKeys: string[], results: Record<string, TaskResult>, attempt?: string): boolean {
+  return playerKeys.length > 0 && playerKeys.every(key => {
+    const result = results[key];
+    return Boolean(result && (!attempt || result.attempt === attempt));
+  });
+}
+
 export function pointsForPlace(place: number) {
   if (place === 1) return 10;
   if (place === 2) return 7;
