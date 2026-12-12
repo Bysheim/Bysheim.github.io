@@ -54,6 +54,7 @@ export default function GameAdmin() {
   const [questionImages, setQuestionImages] = useState<Record<string, string>>({});
   const [playerSounds, setPlayerSounds] = useState<Record<string, string>>({});
   const [soundBlocked, setSoundBlocked] = useState(false);
+  const [lobbyMusicBlocked, setLobbyMusicBlocked] = useState(false);
   const [players, setPlayers] = useState<Record<string, PlayerEntry>>({});
   const [taskResults, setTaskResults] = useState<Record<string, Record<string, TaskResult>>>({});
   const [selectedQuestionNo, setSelectedQuestionNo] = useState<number | null>(null);
@@ -71,6 +72,7 @@ export default function GameAdmin() {
   const startingCountdown = useRef(false);
   const lastBuzzSound = useRef("");
   const buzzAudio = useRef<HTMLAudioElement | null>(null);
+  const lobbyMusic = useRef<HTMLAudioElement | null>(null);
   const completionContext = useRef<AudioContext | null>(null);
   const countdownContext = useRef<AudioContext | null>(null);
   const lastCountdownGong = useRef("");
@@ -80,6 +82,21 @@ export default function GameAdmin() {
   const completingOrderTask = useRef("");
   const completedQuestionsRef = useRef(meta?.completedQuestions || {});
   completedQuestionsRef.current = meta?.completedQuestions || {};
+
+  useEffect(() => {
+    if (!user || !gameId || endingGame || meta?.ownerId !== user.uid || meta.phase !== "lobby") return;
+    const audio = new Audio(`${import.meta.env.BASE_URL}KVISS.mp3`);
+    audio.loop = true;
+    lobbyMusic.current = audio;
+    setLobbyMusicBlocked(false);
+    void audio.play().catch(() => {
+      if (lobbyMusic.current === audio) setLobbyMusicBlocked(true);
+    });
+    return () => {
+      lobbyMusic.current = null;
+      audio.pause();
+    };
+  }, [gameId, user?.uid, meta?.ownerId, meta?.phase, endingGame]);
 
   useEffect(() => () => {
     if (transitionTimer.current) clearTimeout(transitionTimer.current);
@@ -670,6 +687,7 @@ export default function GameAdmin() {
           {playerList.length === 0 && <p>Ingen har blitt med enno.</p>}
         </div>
         {actionError && <p role="alert" style={{ color: "#a8342c" }}>{actionError}</p>}
+        {lobbyMusicBlocked && <p role="alert">Nettlesaren blokkerte musikken. <button type="button" style={secondary} onClick={() => { void lobbyMusic.current?.play().then(() => setLobbyMusicBlocked(false)).catch(() => setActionError("Klarte ikkje å spele av musikken.")); }}>Spel musikk</button></p>}
         <button type="button" style={{ ...button, marginTop: 20 }} onClick={beginGame} disabled={busy || playerList.length === 0}>Start spelet</button>
       </section>
     </main>
